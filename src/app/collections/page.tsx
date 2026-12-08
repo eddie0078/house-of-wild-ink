@@ -16,7 +16,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function CollectionsIndexPage() {
+export default async function CollectionsIndexPage() {
+  await db.ensureHydrated();
   const collections = db.getCollections(true);
 
   return (

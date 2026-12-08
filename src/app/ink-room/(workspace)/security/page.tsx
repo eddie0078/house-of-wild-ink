@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { UserAccount } from "@/lib/types";
-import { ShieldCheck, KeyRound, Lock, AlertCircle, CheckCircle2, Loader2, Users } from "lucide-react";
+import { KeyRound, Lock, AlertCircle, CheckCircle2, Loader2, Users } from "lucide-react";
 
 export default function InkRoomSecurityPage() {
   const [currentKey, setCurrentKey] = useState("");
@@ -12,28 +12,32 @@ export default function InkRoomSecurityPage() {
   const [message, setMessage] = useState("");
 
   const [users, setUsers] = useState<UserAccount[]>([]);
-  const [newEmail, setNewEmail] = useState("");
-  const [newName, setNewName] = useState("");
-  const [newRole, setNewRole] = useState("Contributor");
+  const [usersError, setUsersError] = useState<string | null>(null);
 
   useEffect(() => {
-    // Load authorized writers
-    fetch("/api/ink-room/users")
-      .then((res) => res.json())
-      .then((data) => setUsers(data.users || []))
-      .catch(() => {
-        // Fallback demo users if endpoint not yet loaded
-        setUsers([
-          {
-            id: "user-1",
-            email: "linda@houseofwildink.com",
-            name: "Linda Emefa Daniels",
-            role: "Owner",
-            is_active: true,
-            created_at: new Date().toISOString(),
-          },
-        ]);
+    let cancelled = false;
+    fetch("/api/ink-room/users", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || "Failed to load authorized writers.");
+        }
+        return data;
+      })
+      .then((data) => {
+        if (!cancelled) {
+          setUsers(data.users || []);
+        }
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setUsersError(err?.message || "Unable to fetch authorized writer roster.");
+        }
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleKeyRotation = async (e: React.FormEvent) => {
@@ -65,7 +69,7 @@ export default function InkRoomSecurityPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ currentKey, newKey, confirmKey }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(data.error || "Failed to update access key");
@@ -78,7 +82,7 @@ export default function InkRoomSecurityPage() {
       setConfirmKey("");
     } catch (err: any) {
       setStatus("error");
-      setMessage(err.message || "Key update failed. Verify your current key.");
+      setMessage(err?.message || "Key update failed. Verify your current key.");
     }
   };
 
@@ -90,7 +94,7 @@ export default function InkRoomSecurityPage() {
           Access Control
         </span>
         <h1 className="font-display text-3xl font-bold text-brand-forest">
-          Security & Access Key Management
+          Security &amp; Access Key Management
         </h1>
         <p className="font-reading text-sm text-brand-forest/80 italic mt-0.5">
           Owner-exclusive controls: Rotate master gate access keys and manage authorized writer permissions.
@@ -98,7 +102,7 @@ export default function InkRoomSecurityPage() {
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-        {/* Access Key Rotation Form (Section 12) */}
+        {/* Access Key Rotation Form */}
         <div className="bg-brand-parchment p-6 sm:p-8 rounded-2xl border border-brand-gold/40 shadow-xs space-y-6">
           <div className="flex items-center gap-3 pb-3 border-b border-brand-gold/20">
             <div className="p-2 rounded-xl bg-brand-forest text-brand-gold-light">
@@ -178,7 +182,7 @@ export default function InkRoomSecurityPage() {
             <button
               type="submit"
               disabled={status === "submitting"}
-              className="w-full py-3 rounded-xl bg-brand-coral text-brand-cream font-sans font-semibold text-xs tracking-wider uppercase hover:bg-brand-coral/90 transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+              className="w-full py-3 rounded-xl bg-brand-coral text-brand-cream font-sans font-semibold text-xs tracking-wider uppercase hover:bg-brand-coral/90 transition-all flex items-center justify-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
             >
               {status === "submitting" ? (
                 <>
@@ -195,7 +199,7 @@ export default function InkRoomSecurityPage() {
           </form>
         </div>
 
-        {/* Roles & Permissions Reference (Section 23) */}
+        {/* Roles & Permissions Reference */}
         <div className="bg-brand-parchment p-6 sm:p-8 rounded-2xl border border-brand-gold/40 shadow-xs space-y-6">
           <div className="flex items-center gap-3 pb-3 border-b border-brand-gold/20">
             <div className="p-2 rounded-xl bg-brand-forest text-brand-gold-light">
@@ -211,24 +215,31 @@ export default function InkRoomSecurityPage() {
             </div>
           </div>
 
-          <div className="divide-y divide-brand-gold/20">
-            {users.map((u) => (
-              <div key={u.id} className="py-3 flex items-center justify-between text-xs font-sans">
-                <div>
-                  <span className="font-bold text-brand-forest block text-sm">{u.name}</span>
-                  <span className="text-brand-forest/60">{u.email}</span>
+          {usersError ? (
+            <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{usersError}</span>
+            </div>
+          ) : (
+            <div className="divide-y divide-brand-gold/20">
+              {users.map((u) => (
+                <div key={u.id} className="py-3 flex items-center justify-between text-xs font-sans">
+                  <div>
+                    <span className="font-bold text-brand-forest block text-sm">{u.name}</span>
+                    <span className="text-brand-forest/60">{u.email}</span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-brand-forest text-brand-cream font-bold uppercase tracking-wider text-[10px]">
+                    {u.role}
+                  </span>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-brand-forest text-brand-cream font-bold uppercase tracking-wider text-[10px]">
-                  {u.role}
-                </span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
 
           {/* Role Matrix Reference */}
           <div className="p-4 rounded-xl bg-brand-cream border border-brand-gold/30 text-xs font-sans space-y-2">
             <span className="font-bold text-brand-forest uppercase tracking-wider block">
-              Role Matrix (Section 23):
+              Role Matrix:
             </span>
             <ul className="space-y-1 text-brand-forest/80 text-[11px]">
               <li><strong>Owner (Linda):</strong> Full authority, rotate access key, manage users, publish, restore.</li>

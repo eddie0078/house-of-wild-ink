@@ -15,9 +15,19 @@ export default function ContactPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || !email || !message) {
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+    const trimmedMessage = message.trim();
+
+    if (!trimmedName || !trimmedEmail || !trimmedMessage) {
       setStatus("error");
       setFeedback("Please fill out all required fields.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setStatus("error");
+      setFeedback("Please provide a valid email address.");
       return;
     }
 
@@ -28,9 +38,14 @@ export default function ContactPage() {
       const res = await fetch("/api/contact", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, email, category, message }),
+        body: JSON.stringify({
+          name: trimmedName,
+          email: trimmedEmail,
+          category,
+          message: trimmedMessage,
+        }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(data.error || "Failed to send message");
@@ -43,7 +58,7 @@ export default function ContactPage() {
       setMessage("");
     } catch (err: any) {
       setStatus("error");
-      setFeedback(err.message || "An error occurred while sending your message. Please try again.");
+      setFeedback(err?.message || "An error occurred while sending your message. Please try again.");
     }
   };
 

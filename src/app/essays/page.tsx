@@ -18,7 +18,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function EssaysIndexPage() {
+export default async function EssaysIndexPage() {
+  await db.ensureHydrated();
   const allItems = db.getContentItems({ status: "published" });
   const essays = allItems.filter(
     (item) => item.content_type === "essay" || item.content_type === "article" || item.content_type === "reflection"

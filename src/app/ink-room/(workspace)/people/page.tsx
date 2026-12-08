@@ -1,12 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { PersonProfile, ContentItem } from "@/lib/types";
-import { Users, Plus, Save, Check, Loader2, Sparkles } from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
+import { useRouter } from "next/navigation";
+import { PersonProfile } from "@/lib/types";
+import { Users, Plus, Save, Check, Loader2, AlertCircle } from "lucide-react";
 
 export default function InkRoomPeoplePage() {
+  const router = useRouter();
   const [people, setPeople] = useState<PersonProfile[]>([]);
-  const [works, setWorks] = useState<ContentItem[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
 
   // Form fields
@@ -18,20 +19,24 @@ export default function InkRoomPeoplePage() {
   const [isPublic, setIsPublic] = useState(true);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
 
-  const loadData = () => {
-    fetch("/api/people?all=true")
-      .then((res) => res.json())
-      .then((data) => setPeople(data.people || []));
-
-    fetch("/api/content?status=published")
-      .then((res) => res.json())
-      .then((data) => setWorks(data.items || []));
-  };
+  const loadData = useCallback(async () => {
+    try {
+      const res = await fetch("/api/people?all=true", { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load people registry.");
+      }
+      setPeople(data.people || []);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to load profiles.");
+    }
+  }, []);
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [loadData]);
 
   const startEdit = (p: PersonProfile) => {
     setEditingId(p.id);
@@ -42,6 +47,7 @@ export default function InkRoomPeoplePage() {
     setSelectedWorkIds(p.selected_work_ids || []);
     setIsPublic(p.is_public);
     setSuccess("");
+    setErrorMessage("");
   };
 
   const startNew = () => {
@@ -53,18 +59,24 @@ export default function InkRoomPeoplePage() {
     setSelectedWorkIds([]);
     setIsPublic(true);
     setSuccess("");
+    setErrorMessage("");
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!displayName) return;
+    if (!displayName.trim()) {
+      setErrorMessage("Display name is required.");
+      return;
+    }
+
     setSaving(true);
     setSuccess("");
+    setErrorMessage("");
 
     try {
       const payload: Partial<PersonProfile> = {
         id: editingId !== "new" && editingId ? editingId : undefined,
-        display_name: displayName,
+        display_name: displayName.trim(),
         short_bio: shortBio,
         full_bio: fullBio,
         roles: rolesInput.split(",").map((r) => r.trim()).filter(Boolean),
@@ -79,12 +91,16 @@ export default function InkRoomPeoplePage() {
         body: JSON.stringify(payload),
       });
 
-      if (!res.ok) throw new Error("Save failed");
-      setSaving(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || "Save failed");
+
       setSuccess("Profile saved successfully.");
       setEditingId(null);
-      loadData();
-    } catch {
+      await loadData();
+      router.refresh();
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to save profile.");
+    } finally {
       setSaving(false);
     }
   };
@@ -97,7 +113,7 @@ export default function InkRoomPeoplePage() {
             Registry
           </span>
           <h1 className="font-display text-3xl font-bold text-brand-forest">
-            People & Collaborators
+            People &amp; Collaborators
           </h1>
           <p className="font-reading text-sm text-brand-forest/80 italic mt-0.5">
             Manage author profiles, guest contributors, and dynamic credits.
@@ -114,6 +130,20 @@ export default function InkRoomPeoplePage() {
         </button>
       </div>
 
+      {errorMessage && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-sans flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {success && !editingId && (
+        <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-sans flex items-center gap-2">
+          <Check className="w-4 h-4 shrink-0 text-emerald-600" />
+          <span>{success}</span>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
         {/* People List */}
         <div className="space-y-3">
@@ -122,29 +152,30 @@ export default function InkRoomPeoplePage() {
           </span>
           <div className="space-y-2">
             {people.map((p) => (
-              <div
+              <button
                 key={p.id}
+                type="button"
                 onClick={() => startEdit(p)}
-                className={`p-4 rounded-xl border cursor-pointer transition-all ${
+                className={`w-full text-left p-4 rounded-xl border cursor-pointer transition-all ${
                   editingId === p.id
                     ? "bg-brand-parchment border-brand-gold shadow-xs"
                     : "bg-brand-cream border-brand-gold/20 hover:border-brand-gold/50"
                 }`}
               >
                 <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-full bg-brand-forest text-brand-gold-light flex items-center justify-center font-display font-bold">
+                  <div className="w-10 h-10 rounded-full bg-brand-forest text-brand-gold-light flex items-center justify-center font-display font-bold shrink-0">
                     {p.display_name.charAt(0)}
                   </div>
-                  <div>
-                    <h4 className="font-display text-base font-bold text-brand-forest">
+                  <div className="min-w-0">
+                    <h4 className="font-display text-base font-bold text-brand-forest truncate">
                       {p.display_name}
                     </h4>
-                    <span className="text-[10px] font-sans uppercase font-bold text-brand-coral">
+                    <span className="text-[10px] font-sans uppercase font-bold text-brand-coral block truncate">
                       {p.roles.join(" · ")}
                     </span>
                   </div>
                 </div>
-              </div>
+              </button>
             ))}
           </div>
         </div>
@@ -234,14 +265,14 @@ export default function InkRoomPeoplePage() {
                   <button
                     type="button"
                     onClick={() => setEditingId(null)}
-                    className="px-4 py-2 rounded-xl border border-brand-forest/20 text-brand-forest text-xs font-sans"
+                    className="px-4 py-2 rounded-xl border border-brand-forest/20 text-brand-forest text-xs font-sans cursor-pointer"
                   >
                     Cancel
                   </button>
                   <button
                     type="submit"
                     disabled={saving}
-                    className="px-6 py-2 rounded-xl bg-brand-forest text-brand-cream text-xs font-sans font-semibold uppercase tracking-wider flex items-center gap-2 shadow-xs cursor-pointer"
+                    className="px-6 py-2 rounded-xl bg-brand-forest text-brand-cream text-xs font-sans font-semibold uppercase tracking-wider flex items-center gap-2 shadow-xs cursor-pointer disabled:opacity-60"
                   >
                     {saving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
                     <span>Save Profile</span>

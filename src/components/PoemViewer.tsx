@@ -58,6 +58,7 @@ export function PoemViewer({
             urlPath={`/poems/${poem.slug}`}
             rawContent={poem.raw_content}
             contentType="poem"
+            initialFontSize="lg"
             onFontSizeChange={(size) => setFontSize(size)}
             onToneChange={(newTone) => setTone(newTone)}
             className="w-full max-w-xl"

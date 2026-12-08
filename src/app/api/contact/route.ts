@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkRateLimit, sanitizeText } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "client-local";
@@ -24,7 +26,8 @@ export async function POST(req: NextRequest) {
     const cleanCategory = sanitizeText(category || "General Inquiry");
     const cleanMessage = sanitizeText(message);
 
-    const saved = db.saveMessage(cleanName, email.trim(), cleanCategory, cleanMessage);
+    await db.ensureHydrated();
+    const saved = await db.saveMessageAsync(cleanName, email.trim(), cleanCategory, cleanMessage);
 
     return NextResponse.json({
       success: true,

@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   const sessionToken = req.cookies.get("ink_session_token")?.value;
   if (sessionToken) {
-    db.destroySession(sessionToken);
+    await db.destroySessionAsync(sessionToken);
   }
 
   const res = NextResponse.json({

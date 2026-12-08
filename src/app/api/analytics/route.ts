@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInkRoomSession } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 function getDeviceType(userAgent: string): "mobile" | "desktop" | "tablet" {
   const ua = userAgent.toLowerCase();
   if (/ipad|tablet|(android(?!.*mobile))/i.test(ua)) {
@@ -33,6 +35,7 @@ function getReferrerCategory(referer: string, host: string): "direct" | "search"
 }
 
 export async function GET(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -43,13 +46,22 @@ export async function GET(req: NextRequest) {
   const validRanges = ["today", "7d", "30d", "all"] as const;
   const range = validRanges.includes(rangeParam as any) ? (rangeParam as "today" | "7d" | "30d" | "all") : "all";
 
-  const summary = await db.getAnalyticsSummaryAsync(range);
+  const summary = await db.getAnalyticsSummaryAsync(range, true);
   return NextResponse.json(summary);
 }
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    let body: any = {};
+    const text = await req.text();
+    if (text) {
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = {};
+      }
+    }
+
     const { path, contentType, eventType, engaged, shared, dwellSeconds, query, resultCount, interaction, label } = body;
 
     const userAgent = req.headers.get("user-agent") || "";
@@ -59,20 +71,22 @@ export async function POST(req: NextRequest) {
     const device = getDeviceType(userAgent);
     const referrer = getReferrerCategory(referer, host);
 
+    await db.ensureHydrated();
+
     // 1. Search Query Logging
     if (query && typeof query === "string") {
-      db.logSearchQuery(query, typeof resultCount === "number" ? resultCount : 0);
+      await db.logSearchQueryAsync(query, typeof resultCount === "number" ? resultCount : 0);
       return NextResponse.json({ logged: true, type: "search" });
     }
 
     // 2. Specific Interaction Event Logging (theme switch, audio play, etc.)
     if (interaction && typeof interaction === "string") {
-      db.logInteraction(interaction as any, path || "/", label);
+      await db.logInteractionAsync(interaction as any, path || "/", label);
       // Also increment audio counters on the path if applicable
       if (interaction === "audio_play" && path) {
-        db.logTelemetryEvent({ path, contentType: "audio_story", eventType: "audio_play", device, referrer });
+        await db.logTelemetryEventAsync({ path, contentType: "audio_story", eventType: "audio_play", device, referrer });
       } else if (interaction === "audio_complete" && path) {
-        db.logTelemetryEvent({ path, contentType: "audio_story", eventType: "audio_complete", device, referrer });
+        await db.logTelemetryEventAsync({ path, contentType: "audio_story", eventType: "audio_complete", device, referrer });
       }
       return NextResponse.json({ logged: true, type: "interaction" });
     }
@@ -92,7 +106,7 @@ export async function POST(req: NextRequest) {
       resolvedEventType = "share";
     }
 
-    db.logTelemetryEvent({
+    await db.logTelemetryEventAsync({
       path,
       contentType: contentType || "page",
       eventType: resolvedEventType,

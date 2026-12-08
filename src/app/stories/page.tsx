@@ -17,7 +17,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function StoriesIndexPage() {
+export default async function StoriesIndexPage() {
+  await db.ensureHydrated();
   const stories = db
     .getContentItems({ status: "published" })
     .filter((i) => i.content_type === "story" || i.content_type === "short_drama");

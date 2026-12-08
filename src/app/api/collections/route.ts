@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInkRoomSession, hasPermission } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
+  await db.ensureHydrated();
   const { searchParams } = new URL(req.url);
   const all = searchParams.get("all") === "true";
 
@@ -18,6 +21,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated || !auth.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -29,7 +33,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Collection title is required" }, { status: 400 });
     }
 
-    const saved = db.saveCollection(body);
+    const saved = await db.saveCollectionAsync(body);
     return NextResponse.json({ collection: saved });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to save collection" }, { status: 500 });
@@ -38,6 +42,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    await db.ensureHydrated();
     const auth = await getInkRoomSession();
     if (!auth.isAuthenticated || !auth.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -57,12 +62,13 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Collection ID is required" }, { status: 400 });
     }
 
+    await db.ensureHydrated();
     const collection = db.getCollectionById(id);
     if (!collection) {
       return NextResponse.json({ error: "Collection not found" }, { status: 404 });
     }
 
-    const success = db.deleteCollection(id);
+    const success = await db.deleteCollectionAsync(id);
     if (!success) {
       return NextResponse.json({ error: "Failed to delete collection" }, { status: 500 });
     }

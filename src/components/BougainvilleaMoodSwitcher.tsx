@@ -33,6 +33,15 @@ export function BougainvilleaMoodSwitcher({
     }
   }, []);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setIsOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [isOpen]);
+
   const applyMoodColor = (mood: BougainvilleaColor) => {
     if (typeof document !== "undefined") {
       const hex = BOUGAINVILLEA_PALETTE[mood].hex;
@@ -68,6 +77,7 @@ export function BougainvilleaMoodSwitcher({
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}
+        aria-expanded={isOpen}
         className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-[rgba(197,160,89,0.35)] bg-white/80 hover:bg-white text-xs font-sans text-brand-forest shadow-2xs transition-all cursor-pointer"
         title="Change Floral Mood Spectrum"
         aria-label="Bougainvillea Floral Mood"

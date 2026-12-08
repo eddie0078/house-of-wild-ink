@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { checkRateLimit } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "client-local";
@@ -15,7 +17,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a valid email address." }, { status: 400 });
     }
 
-    const result = db.addSubscriber(email, sourcePage || "/");
+    await db.ensureHydrated();
+    const result = await db.addSubscriberAsync(email, sourcePage || "/");
     return NextResponse.json(result);
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Subscription failed" }, { status: 500 });

@@ -12,6 +12,7 @@ interface PoemPageProps {
 }
 
 export async function generateMetadata({ params }: PoemPageProps): Promise<Metadata> {
+  await db.ensureHydrated();
   const { slug } = await params;
   const poem = db.getContentBySlug(slug);
   if (!poem) return { title: "Poem Not Found" };
@@ -32,6 +33,7 @@ export async function generateMetadata({ params }: PoemPageProps): Promise<Metad
 }
 
 export default async function PoemDetailPage({ params }: PoemPageProps) {
+  await db.ensureHydrated();
   const { slug } = await params;
   const poem = db.getContentBySlug(slug);
 

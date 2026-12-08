@@ -12,15 +12,26 @@ function UnsubscribeContent() {
   const searchParams = useSearchParams();
   const initialEmail = searchParams.get("email") || "";
   const initialStatus = searchParams.get("status");
+  const initialErrorCode = searchParams.get("error");
+
+  const initialErrorMessage =
+    initialErrorCode === "invalid_email"
+      ? "The unsubscribe link did not include a valid email address."
+      : initialErrorCode === "not_found"
+      ? "That email address was not found on our active subscriber list."
+      : initialErrorCode === "server_error"
+      ? "We could not complete your unsubscribe request right now. Please try again below."
+      : null;
 
   const [email, setEmail] = useState(initialEmail);
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(initialStatus === "unsubscribed");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialErrorMessage);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !email.includes("@")) {
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setError("Please enter a valid email address.");
       return;
     }
@@ -32,11 +43,11 @@ function UnsubscribeContent() {
       const res = await fetch("/api/newsletter/unsubscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email: trimmedEmail }),
       });
-      const data = await res.json();
-      if (!res.ok || data.error) {
-        setError(data.error || "Unable to unsubscribe at this time.");
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || data.error || data.success === false) {
+        setError(data.error || data.message || "Unable to unsubscribe at this time.");
       } else {
         setSuccess(true);
       }

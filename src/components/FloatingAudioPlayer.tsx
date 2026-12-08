@@ -36,16 +36,33 @@ export function FloatingAudioPlayer() {
   >("idle");
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pauseTrackRef = useRef(pauseTrack);
+  pauseTrackRef.current = pauseTrack;
+  const loggedTrackIdRef = useRef<string | null>(null);
 
   const hasAudioSource = Boolean(currentTrack?.audioUrl);
   const isChannel = currentTrack?.youtubeUrl?.includes("@") || currentTrack?.youtubeUrl?.includes("channel");
 
-  // Sync HTML5 audio element
+  // Reset progress and playback state when switching tracks
+  useEffect(() => {
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaybackState("idle");
+    loggedTrackIdRef.current = null;
+  }, [currentTrack?.id]);
+
+  // Keep HTML5 audio playback rate in sync without re-triggering play()
+  useEffect(() => {
+    if (audioRef.current) {
+      audioRef.current.playbackRate = playbackSpeed;
+    }
+  }, [playbackSpeed]);
+
+  // Sync HTML5 audio element play/pause state
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio || !currentTrack?.audioUrl) return;
 
-    audio.playbackRate = playbackSpeed;
     if (isPlaying) {
       setPlaybackState("loading");
       audio
@@ -53,17 +70,18 @@ export function FloatingAudioPlayer() {
         .then(() => setPlaybackState("playing"))
         .catch(() => {
           setPlaybackState("failed");
-          pauseTrack();
+          pauseTrackRef.current();
         });
     } else {
       audio.pause();
-      setPlaybackState("paused");
+      setPlaybackState((prev) => (prev === "ended" || prev === "failed" ? prev : "paused"));
     }
-  }, [isPlaying, currentTrack?.audioUrl, playbackSpeed, pauseTrack]);
+  }, [isPlaying, currentTrack?.audioUrl]);
 
-  // Log audio play telemetry once per track play session
+  // Log audio play telemetry once per track session
   useEffect(() => {
-    if (isPlaying && currentTrack && hasAudioSource) {
+    if (isPlaying && currentTrack && hasAudioSource && loggedTrackIdRef.current !== currentTrack.id) {
+      loggedTrackIdRef.current = currentTrack.id;
       fetch("/api/analytics", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -74,12 +92,13 @@ export function FloatingAudioPlayer() {
         }),
       }).catch(() => {});
     }
-  }, [isPlaying, currentTrack?.id, hasAudioSource]);
+  }, [isPlaying, currentTrack, hasAudioSource]);
 
   if (!currentTrack) return null;
 
   const coverSrc = currentTrack.coverUrl || "/images/linda-emefa-daniels.jpg";
   const progressPercent = duration > 0 ? (currentTime / duration) * 100 : 0;
+  const scriptHref = currentTrack.slug ? `/audio-stories/${currentTrack.slug}` : "/audio-stories";
 
   return (
     <aside
@@ -95,14 +114,24 @@ export function FloatingAudioPlayer() {
           onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
           onWaiting={() => setPlaybackState("loading")}
           onPlaying={() => setPlaybackState("playing")}
-          onPause={() => setPlaybackState("paused")}
+          onPause={() => setPlaybackState((prev) => (prev === "ended" || prev === "failed" ? prev : "paused"))}
           onEnded={() => {
             setPlaybackState("ended");
-            pauseTrack();
+            loggedTrackIdRef.current = null;
+            pauseTrackRef.current();
+            fetch("/api/analytics", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                interaction: "audio_complete",
+                path: `/audio-stories/${currentTrack.slug || currentTrack.id}`,
+                label: currentTrack.title,
+              }),
+            }).catch(() => {});
           }}
           onError={() => {
             setPlaybackState("failed");
-            pauseTrack();
+            pauseTrackRef.current();
           }}
         />
       )}
@@ -147,6 +176,7 @@ export function FloatingAudioPlayer() {
               onClick={() => setIsMinimized(false)}
               className="p-1 text-[#64746E] hover:text-[#182C25] cursor-pointer"
               title="Expand player"
+              aria-label="Expand player"
             >
               <ChevronUp className="w-4 h-4" />
             </button>
@@ -155,6 +185,7 @@ export function FloatingAudioPlayer() {
               onClick={closePlayer}
               className="p-1 text-[#64746E] hover:text-[#D81E28] cursor-pointer"
               title="Close player"
+              aria-label="Close player"
             >
               <X className="w-4 h-4" />
             </button>
@@ -181,7 +212,9 @@ export function FloatingAudioPlayer() {
                 {currentTrack.title}
               </h4>
               {hasAudioSource && currentTrack.duration ? (
-                <p className="text-[10px] font-mono text-[#64746E]">{currentTrack.duration}</p>
+                <p className="text-[10px] font-mono text-[#64746E]">
+                  {playbackState === "failed" ? "Audio stream unavailable" : currentTrack.duration}
+                </p>
               ) : (
                 <p className="text-[10px] font-sans text-[#E0533C] font-semibold">
                   {isChannel ? "Official YouTube Channel Stream" : "Audio Recording In Production"}
@@ -196,6 +229,7 @@ export function FloatingAudioPlayer() {
                 onClick={() => setIsMinimized(true)}
                 className="p-1 text-[#64746E] hover:text-[#182C25] cursor-pointer"
                 title="Minimize player"
+                aria-label="Minimize player"
               >
                 <ChevronDown className="w-4 h-4" />
               </button>
@@ -204,6 +238,7 @@ export function FloatingAudioPlayer() {
                 onClick={closePlayer}
                 className="p-1 text-[#64746E] hover:text-[#D81E28] cursor-pointer"
                 title="Close player"
+                aria-label="Close player"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -235,6 +270,7 @@ export function FloatingAudioPlayer() {
                   }}
                   className="px-2 py-1 rounded-md bg-white border border-[rgba(197,160,89,0.3)] text-[10px] font-mono font-semibold text-[#182C25] hover:bg-[#F7F4EE] cursor-pointer"
                   title="Toggle playback speed"
+                  aria-label={`Playback speed ${playbackSpeed}x`}
                 >
                   {playbackSpeed}x
                 </button>
@@ -252,7 +288,7 @@ export function FloatingAudioPlayer() {
               </div>
               <div className="flex items-center justify-between pt-1">
                 <Link
-                  href={currentTrack.slug ? `/stories/${currentTrack.slug}` : "/stories"}
+                  href={scriptHref}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#D81E28] hover:underline"
                 >
                   <FileText className="w-3.5 h-3.5" />

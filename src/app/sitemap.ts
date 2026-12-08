@@ -1,7 +1,10 @@
 import { MetadataRoute } from "next";
 import { db } from "@/lib/db";
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export const dynamic = "force-dynamic";
+
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await db.ensureHydrated();
   const baseUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://houseofwildink.com";
 
   // Static core routes

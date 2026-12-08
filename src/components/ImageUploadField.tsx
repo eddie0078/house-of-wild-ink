@@ -36,7 +36,7 @@ export function ImageUploadField({
         body: formData,
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(data.error || "Failed to upload image");
       }
@@ -45,7 +45,7 @@ export function ImageUploadField({
         onChange(data.asset.storage_url);
       }
     } catch (err: any) {
-      setError(err.message || "Failed to upload image");
+      setError(err?.message || "Failed to upload image");
     } finally {
       setIsUploading(false);
     }
@@ -53,6 +53,7 @@ export function ImageUploadField({
 
   const onFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (file) handleUpload(file);
   };
 

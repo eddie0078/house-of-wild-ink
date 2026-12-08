@@ -4,7 +4,8 @@ import { Mail, CheckCircle2, Clock } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default function InkRoomMessagesPage() {
+export default async function InkRoomMessagesPage() {
+  await db.ensureHydrated();
   const messages = db.getMessages();
 
   return (

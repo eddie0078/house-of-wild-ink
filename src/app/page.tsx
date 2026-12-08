@@ -43,7 +43,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function HomePage() {
+export default async function HomePage() {
+  await db.ensureHydrated();
   const settings = db.getSettings();
   const featuredPoem = settings.featured_poem_id ? db.getContentById(settings.featured_poem_id) : undefined;
   const featuredStory = settings.featured_story_id ? db.getContentById(settings.featured_story_id) : undefined;

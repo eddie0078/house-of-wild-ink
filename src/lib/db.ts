@@ -40,48 +40,78 @@ const DATA_DIR = IS_VERCEL ? path.join("/tmp", "house_of_wild_data") : path.join
 const DB_FILE = path.join(DATA_DIR, "house_of_wild.json");
 
 // Helper for Vercel KV / Upstash Redis persistence
-async function syncToCloudKV(key: string, value: any) {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return;
+function getCloudKVConfig(): { url: string; token: string; provider: "upstash_redis" | "vercel_kv" } | null {
+  const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  if (!url || !token) return null;
+  return {
+    url: url.replace(/\/+$/, ""),
+    token,
+    provider: process.env.UPSTASH_REDIS_REST_URL ? "upstash_redis" : "vercel_kv",
+  };
+}
+
+async function syncToCloudKV(key: string, value: any): Promise<boolean> {
+  const config = getCloudKVConfig();
+  if (!config) return false;
   try {
     const rawVal = typeof value === "string" ? value : JSON.stringify(value);
-    await fetch(url, {
+    const res = await fetch(config.url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${config.token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(["SET", key, rawVal]),
+      cache: "no-store",
     });
+    if (!res.ok) {
+      console.warn(`Cloud KV sync error for [${key}]: ${res.status} ${res.statusText}`);
+      return false;
+    }
+    const json = await res.json();
+    if (json.error) {
+      console.warn(`Cloud KV sync rejected for [${key}]:`, json.error);
+      return false;
+    }
+    return true;
   } catch (e) {
-    console.warn("Cloud KV sync error:", e);
+    console.warn(`Cloud KV sync exception for [${key}]:`, e);
+    return false;
   }
 }
 
-async function syncFromCloudKV<T>(key: string): Promise<T | null> {
-  const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-  if (!url || !token) return null;
+async function fetchFromCloudKV<T>(key: string): Promise<{ ok: boolean; value: T | null }> {
+  const config = getCloudKVConfig();
+  if (!config) return { ok: false, value: null };
   try {
-    const res = await fetch(url, {
+    const res = await fetch(config.url, {
       method: "POST",
       headers: {
-        Authorization: `Bearer ${token}`,
+        Authorization: `Bearer ${config.token}`,
         "Content-Type": "application/json",
       },
       body: JSON.stringify(["GET", key]),
       cache: "no-store",
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { ok: false, value: null };
     const json = await res.json();
-    if (json && json.result) {
-      return typeof json.result === "string" ? JSON.parse(json.result) : json.result;
+    if (json && json.error) return { ok: false, value: null };
+    if (json && json.result !== undefined && json.result !== null) {
+      if (typeof json.result === "string") {
+        try {
+          return { ok: true, value: JSON.parse(json.result) as T };
+        } catch {
+          return { ok: true, value: json.result as unknown as T };
+        }
+      }
+      return { ok: true, value: json.result as T };
     }
+    return { ok: true, value: null };
   } catch (e) {
-    console.warn("Cloud KV read error:", e);
+    console.warn(`Cloud KV read exception for [${key}]:`, e);
+    return { ok: false, value: null };
   }
-  return null;
 }
 
 // Initial Linda Emefa Daniels verified data
@@ -267,12 +297,47 @@ Listen for the echo.`,
 
 class Database {
   private data: DatabaseSchema;
+  private isHydrated = false;
+  private lastHydrationTime = 0;
+  private hydrationPromise: Promise<boolean> | null = null;
+  private mutationQueue: Promise<unknown> = Promise.resolve();
+  private suppressBackgroundPersist = false;
+  private dirtyDuringAsyncMutation = false;
 
   constructor() {
     this.data = this.load();
   }
 
+  private withMutationLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.mutationQueue.then(fn, fn);
+    this.mutationQueue = run.then(
+      () => undefined,
+      () => undefined
+    );
+    return run;
+  }
+
+  private async runAsyncMutation<T>(fn: () => T): Promise<T> {
+    return this.withMutationLock(async () => {
+      await this.ensureHydrated(true);
+      this.suppressBackgroundPersist = true;
+      this.dirtyDuringAsyncMutation = false;
+      let result: T;
+      try {
+        result = fn();
+      } finally {
+        this.suppressBackgroundPersist = false;
+      }
+      if (this.dirtyDuringAsyncMutation) {
+        this.dirtyDuringAsyncMutation = false;
+        await this.persistAsync();
+      }
+      return result;
+    });
+  }
+
   private load(): DatabaseSchema {
+    let existingNonEmptyFile = false;
     try {
       if (!fs.existsSync(DATA_DIR)) {
         fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -286,28 +351,83 @@ class Database {
       }
       if (fs.existsSync(DB_FILE)) {
         const raw = fs.readFileSync(DB_FILE, "utf-8");
-        const parsed = JSON.parse(raw);
-        return this.ensureDefaults(parsed);
+        if (raw.trim().length > 0) {
+          existingNonEmptyFile = true;
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === "object") {
+            return this.ensureDefaults(parsed);
+          }
+        }
       }
     } catch (e) {
-      console.error("Failed to load db, seeding defaults:", e);
+      console.error("Failed to load db:", e);
+      if (this.data) {
+        return this.data;
+      }
     }
     const initial = getInitialSeed();
-    this.saveDirect(initial);
-    return initial;
+    if (!existingNonEmptyFile) {
+      this.saveDirect(initial);
+    }
+    return this.ensureDefaults(initial);
   }
 
   private ensureDefaults(data: DatabaseSchema): DatabaseSchema {
     let changed = false;
-    if (!data.search_queries) {
+    const seed = getInitialSeed();
+
+    if (!Array.isArray(data.content)) {
+      data.content = seed.content;
+      changed = true;
+    }
+    if (!Array.isArray(data.collections)) {
+      data.collections = seed.collections;
+      changed = true;
+    }
+    if (!Array.isArray(data.people)) {
+      data.people = seed.people;
+      changed = true;
+    }
+    if (!Array.isArray(data.revisions)) {
+      data.revisions = [];
+      changed = true;
+    }
+    if (!Array.isArray(data.analytics)) {
+      data.analytics = [];
+      changed = true;
+    }
+    if (!Array.isArray(data.subscribers)) {
+      data.subscribers = [];
+      changed = true;
+    }
+    if (!Array.isArray(data.messages)) {
+      data.messages = [];
+      changed = true;
+    }
+    if (!Array.isArray(data.users) || data.users.length === 0) {
+      data.users = seed.users;
+      changed = true;
+    }
+    if (!Array.isArray(data.activeSessions)) {
+      data.activeSessions = [];
+      changed = true;
+    }
+    if (!Array.isArray(data.search_queries)) {
       data.search_queries = [];
       changed = true;
     }
-    if (!data.interaction_events) {
+    if (!Array.isArray(data.interaction_events)) {
       data.interaction_events = [];
       changed = true;
     }
-    if (!data.media) data.media = [];
+    if (!Array.isArray(data.media)) {
+      data.media = [];
+      changed = true;
+    }
+    if (!data.settings || typeof data.settings !== "object") {
+      data.settings = seed.settings;
+      changed = true;
+    }
     if (!data.media.some((m) => m.id === "media-linda-portrait")) {
       data.media.push({
         id: "media-linda-portrait",
@@ -383,6 +503,15 @@ class Database {
       changed = true;
     }
     if (data.settings) {
+      if (!data.settings.owner_access_key_hash || !data.settings.owner_access_key_salt) {
+        data.settings.owner_access_key_hash = seed.settings.owner_access_key_hash;
+        data.settings.owner_access_key_salt = seed.settings.owner_access_key_salt;
+        changed = true;
+      }
+      if (!Array.isArray(data.settings.notebook_quotes)) {
+        data.settings.notebook_quotes = seed.settings.notebook_quotes;
+        changed = true;
+      }
       if (!data.settings.featured_audio_id) {
         data.settings.featured_audio_id = "audio-first-garden";
         changed = true;
@@ -433,13 +562,160 @@ class Database {
   }
 
   private persist() {
+    if (this.suppressBackgroundPersist) {
+      this.dirtyDuringAsyncMutation = true;
+      return;
+    }
     this.saveDirect(this.data);
+    this.persistAsync().catch(() => {});
+  }
+
+  async persistAsync(): Promise<void> {
+    this.saveDirect(this.data);
+    const config = getCloudKVConfig();
+    if (!config) {
+      this.isHydrated = true;
+      this.lastHydrationTime = Date.now();
+      return;
+    }
+
+    try {
+      await Promise.all([
+        syncToCloudKV("house_of_wild_master_db", this.data),
+        syncToCloudKV("house_of_wild_analytics", this.data.analytics),
+        syncToCloudKV("house_of_wild_searches", this.data.search_queries),
+        syncToCloudKV("house_of_wild_interactions", this.data.interaction_events),
+        syncToCloudKV("house_of_wild_content", this.data.content),
+        syncToCloudKV("house_of_wild_collections", this.data.collections),
+      ]);
+      this.isHydrated = true;
+      this.lastHydrationTime = Date.now();
+    } catch (e) {
+      console.warn("Cloud KV async persist exception:", e);
+    }
+  }
+
+  async ensureHydrated(force = false): Promise<boolean> {
+    const config = getCloudKVConfig();
+    if (!config) {
+      this.data = this.load();
+      this.isHydrated = true;
+      this.lastHydrationTime = Date.now();
+      return true;
+    }
+
+    const now = Date.now();
+    if (!force && this.isHydrated && now - this.lastHydrationTime < 5000) {
+      return true;
+    }
+
+    if (this.hydrationPromise) {
+      if (!force) {
+        return this.hydrationPromise;
+      }
+      await this.hydrationPromise;
+    }
+
+    this.hydrationPromise = (async () => {
+      try {
+        const masterRes = await fetchFromCloudKV<DatabaseSchema>("house_of_wild_master_db");
+        if (!masterRes.ok) {
+          return false;
+        }
+
+        const cloudMaster = masterRes.value;
+        if (cloudMaster && typeof cloudMaster === "object") {
+          if (Array.isArray(cloudMaster.content)) {
+            this.data.content = cloudMaster.content;
+          }
+          if (Array.isArray(cloudMaster.collections)) {
+            this.data.collections = cloudMaster.collections;
+          }
+          if (Array.isArray(cloudMaster.people)) {
+            this.data.people = cloudMaster.people;
+          }
+          if (Array.isArray(cloudMaster.media)) {
+            this.data.media = cloudMaster.media;
+          }
+          if (Array.isArray(cloudMaster.revisions)) {
+            this.data.revisions = cloudMaster.revisions;
+          }
+          if (Array.isArray(cloudMaster.analytics)) {
+            this.data.analytics = cloudMaster.analytics;
+          }
+          if (Array.isArray(cloudMaster.search_queries)) {
+            this.data.search_queries = cloudMaster.search_queries;
+          }
+          if (Array.isArray(cloudMaster.interaction_events)) {
+            this.data.interaction_events = cloudMaster.interaction_events;
+          }
+          if (Array.isArray(cloudMaster.subscribers)) {
+            this.data.subscribers = cloudMaster.subscribers;
+          }
+          if (Array.isArray(cloudMaster.messages)) {
+            this.data.messages = cloudMaster.messages;
+          }
+          if (Array.isArray(cloudMaster.users) && cloudMaster.users.length > 0) {
+            this.data.users = cloudMaster.users;
+          }
+          if (Array.isArray(cloudMaster.activeSessions)) {
+            this.data.activeSessions = cloudMaster.activeSessions;
+          }
+          if (cloudMaster.settings) {
+            this.data.settings = { ...this.data.settings, ...cloudMaster.settings };
+          }
+
+          this.data = this.ensureDefaults(this.data);
+          this.saveDirect(this.data);
+          this.isHydrated = true;
+          this.lastHydrationTime = Date.now();
+          return true;
+        }
+
+        // Initial Cloud KV migration if master key does not exist yet
+        const [contentRes, collectionsRes, analyticsRes, searchesRes, interactionsRes] = await Promise.all([
+          fetchFromCloudKV<ContentItem[]>("house_of_wild_content"),
+          fetchFromCloudKV<Collection[]>("house_of_wild_collections"),
+          fetchFromCloudKV<DailyAnalytics[]>("house_of_wild_analytics"),
+          fetchFromCloudKV<SearchQueryLog[]>("house_of_wild_searches"),
+          fetchFromCloudKV<InteractionEventLog[]>("house_of_wild_interactions"),
+        ]);
+
+        if (contentRes.ok && Array.isArray(contentRes.value) && contentRes.value.length > 0) {
+          this.data.content = contentRes.value;
+        }
+        if (collectionsRes.ok && Array.isArray(collectionsRes.value) && collectionsRes.value.length > 0) {
+          this.data.collections = collectionsRes.value;
+        }
+        if (analyticsRes.ok && Array.isArray(analyticsRes.value) && analyticsRes.value.length > 0) {
+          this.data.analytics = analyticsRes.value;
+        }
+        if (searchesRes.ok && Array.isArray(searchesRes.value) && searchesRes.value.length > 0) {
+          this.data.search_queries = searchesRes.value;
+        }
+        if (interactionsRes.ok && Array.isArray(interactionsRes.value) && interactionsRes.value.length > 0) {
+          this.data.interaction_events = interactionsRes.value;
+        }
+
+        this.data = this.ensureDefaults(this.data);
+        await this.persistAsync();
+        this.isHydrated = true;
+        this.lastHydrationTime = Date.now();
+        return true;
+      } catch (e) {
+        console.warn("Failed to hydrate from cloud KV:", e);
+        return false;
+      } finally {
+        this.hydrationPromise = null;
+      }
+    })();
+
+    return this.hydrationPromise;
   }
 
   // --- Content Items ---
   getContentItems(filter?: { type?: string; status?: string; collectionId?: string }): ContentItem[] {
-    this.data = this.load();
-    let items = [...this.data.content];
+    let items = [...(this.data.content || [])];
     if (filter?.type) {
       items = items.filter((i) => i.content_type === filter.type);
     }
@@ -462,6 +738,31 @@ class Database {
     return this.data.content.find((i) => i.id === id);
   }
 
+  private syncItemToCollections(
+    itemId: string,
+    prevCollectionId: string | undefined,
+    nextCollectionId: string | undefined,
+    now: string
+  ) {
+    if (prevCollectionId && prevCollectionId !== nextCollectionId) {
+      const prevColl = this.data.collections.find((c) => c.id === prevCollectionId);
+      if (prevColl && Array.isArray(prevColl.item_ids) && prevColl.item_ids.includes(itemId)) {
+        prevColl.item_ids = prevColl.item_ids.filter((id) => id !== itemId);
+        prevColl.updated_at = now;
+      }
+    }
+    if (nextCollectionId) {
+      const nextColl = this.data.collections.find((c) => c.id === nextCollectionId);
+      if (nextColl) {
+        if (!Array.isArray(nextColl.item_ids)) nextColl.item_ids = [];
+        if (!nextColl.item_ids.includes(itemId)) {
+          nextColl.item_ids.push(itemId);
+          nextColl.updated_at = now;
+        }
+      }
+    }
+  }
+
   saveContentItem(item: Partial<ContentItem> & { title: string; content_type: any }, editorName = "Linda"): ContentItem {
     const existingIndex = this.data.content.findIndex((i) => i.id === item.id);
     const now = new Date().toISOString();
@@ -482,17 +783,48 @@ class Database {
         created_at: now,
       });
 
+      const prevCollectionId = existing.collection_id || undefined;
+      const hasCollectionField = Object.prototype.hasOwnProperty.call(item, "collection_id");
+      const normalizedNextCollectionId = hasCollectionField
+        ? typeof item.collection_id === "string" && item.collection_id.trim()
+          ? item.collection_id.trim()
+          : undefined
+        : prevCollectionId;
+
       const updated: ContentItem = {
         ...existing,
         ...item,
+        id: existing.id,
+        slug: item.slug && item.slug.trim() ? item.slug.trim() : existing.slug,
+        created_at: existing.created_at,
+        published_at:
+          item.published_at ||
+          existing.published_at ||
+          ((item.status || existing.status) === "published" ? now : undefined),
         version: newVersion,
         updated_at: now,
       };
+      if (normalizedNextCollectionId) {
+        updated.collection_id = normalizedNextCollectionId;
+      } else {
+        delete updated.collection_id;
+      }
+
       this.data.content[existingIndex] = updated;
+      this.syncItemToCollections(updated.id, prevCollectionId, normalizedNextCollectionId, now);
       this.persist();
       return updated;
     } else {
-      const slug = item.slug || item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+      const baseSlug =
+        (item.slug || item.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")) ||
+        `work-${crypto.randomBytes(3).toString("hex")}`;
+      const slug = this.data.content.some((c) => c.slug === baseSlug)
+        ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}`
+        : baseSlug;
+      const normalizedCollectionId =
+        typeof item.collection_id === "string" && item.collection_id.trim() ? item.collection_id.trim() : undefined;
+      const status = item.status || "draft";
+
       const newItem: ContentItem = {
         id: item.id || crypto.randomUUID(),
         slug,
@@ -506,8 +838,9 @@ class Database {
         alignment: item.alignment || "left",
         reading_time_minutes: item.reading_time_minutes || 1,
         tags: item.tags || [],
-        collection_id: item.collection_id,
-        status: item.status || "draft",
+        ...(normalizedCollectionId ? { collection_id: normalizedCollectionId } : {}),
+        status,
+        published_at: item.published_at || (status === "published" ? now : undefined),
         is_homepage_featured: !!item.is_homepage_featured,
         seo_title: item.seo_title,
         seo_description: item.seo_description,
@@ -522,6 +855,7 @@ class Database {
         created_at: now,
       };
       this.data.content.unshift(newItem);
+      this.syncItemToCollections(newItem.id, undefined, normalizedCollectionId, now);
       this.persist();
       return newItem;
     }
@@ -552,10 +886,17 @@ class Database {
     return true;
   }
 
+  async saveContentItemAsync(item: Partial<ContentItem> & { title: string; content_type: any }, editorName = "Linda"): Promise<ContentItem> {
+    return this.runAsyncMutation(() => this.saveContentItem(item, editorName));
+  }
+
+  async deleteContentItemAsync(id: string): Promise<boolean> {
+    return this.runAsyncMutation(() => this.deleteContentItem(id));
+  }
+
   // --- Collections ---
   getCollections(publicOnly = false): Collection[] {
-    this.data = this.load();
-    let colls = [...this.data.collections];
+    let colls = [...(this.data.collections || [])];
     if (publicOnly) {
       colls = colls.filter((c) => c.is_public && c.status === "published");
     }
@@ -589,17 +930,59 @@ class Database {
   saveCollection(coll: Partial<Collection> & { title: string }): Collection {
     const existingIndex = this.data.collections.findIndex((c) => c.id === coll.id);
     const now = new Date().toISOString();
+    const dedupeIds = (ids?: string[]) =>
+      Array.isArray(ids)
+        ? Array.from(new Set(ids.filter((id) => typeof id === "string" && id.trim().length > 0)))
+        : undefined;
+
     if (existingIndex >= 0) {
-      const updated = {
-        ...this.data.collections[existingIndex],
+      const existing = this.data.collections[existingIndex];
+      const prevItemIds = Array.isArray(existing.item_ids) ? existing.item_ids : [];
+      const nextItemIds = dedupeIds(coll.item_ids) ?? prevItemIds;
+
+      const updated: Collection = {
+        ...existing,
         ...coll,
+        id: existing.id,
+        slug: coll.slug && coll.slug.trim() ? coll.slug.trim() : existing.slug,
+        created_at: existing.created_at,
+        published_at:
+          coll.published_at ||
+          existing.published_at ||
+          ((coll.status || existing.status) === "published" ? now : undefined),
+        item_ids: nextItemIds,
         updated_at: now,
       };
       this.data.collections[existingIndex] = updated;
+
+      // Bidirectional sync with content items
+      for (const removedId of prevItemIds) {
+        if (!nextItemIds.includes(removedId)) {
+          const item = this.data.content.find((c) => c.id === removedId);
+          if (item && item.collection_id === updated.id) {
+            delete item.collection_id;
+          }
+        }
+      }
+      for (const addedId of nextItemIds) {
+        const item = this.data.content.find((c) => c.id === addedId);
+        if (item && (!item.collection_id || !prevItemIds.includes(addedId))) {
+          item.collection_id = updated.id;
+        }
+      }
+
       this.persist();
       return updated;
     } else {
-      const slug = coll.slug || coll.title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const baseSlug =
+        (coll.slug || coll.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")) ||
+        `collection-${crypto.randomBytes(3).toString("hex")}`;
+      const slug = this.data.collections.some((c) => c.slug === baseSlug)
+        ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}`
+        : baseSlug;
+      const status = coll.status || "published";
+      const itemIds = dedupeIds(coll.item_ids) || [];
+
       const newColl: Collection = {
         id: coll.id || crypto.randomUUID(),
         slug,
@@ -610,22 +993,38 @@ class Database {
         cover_media_id: coll.cover_media_id,
         is_featured: !!coll.is_featured,
         is_public: coll.is_public !== undefined ? coll.is_public : true,
-        status: coll.status || "published",
+        status,
+        published_at: coll.published_at || (status === "published" ? now : undefined),
         sort_order: coll.sort_order || this.data.collections.length + 1,
-        item_ids: coll.item_ids || [],
+        item_ids: itemIds,
         created_at: now,
         updated_at: now,
       };
       this.data.collections.push(newColl);
+
+      for (const itemId of itemIds) {
+        const item = this.data.content.find((c) => c.id === itemId);
+        if (item) {
+          item.collection_id = newColl.id;
+        }
+      }
+
       this.persist();
       return newColl;
     }
   }
 
+  async saveCollectionAsync(coll: Partial<Collection> & { title: string }): Promise<Collection> {
+    return this.runAsyncMutation(() => this.saveCollection(coll));
+  }
+
+  async deleteCollectionAsync(id: string): Promise<boolean> {
+    return this.runAsyncMutation(() => this.deleteCollection(id));
+  }
+
   // --- People & Profiles ---
   getPeople(publicOnly = false): PersonProfile[] {
-    this.data = this.load();
-    let p = [...this.data.people];
+    let p = [...(this.data.people || [])];
     if (publicOnly) {
       p = p.filter((x) => x.is_public && x.status === "published");
     }
@@ -640,16 +1039,25 @@ class Database {
     const existingIndex = this.data.people.findIndex((p) => p.id === person.id);
     const now = new Date().toISOString();
     if (existingIndex >= 0) {
+      const existing = this.data.people[existingIndex];
       const updated = {
-        ...this.data.people[existingIndex],
+        ...existing,
         ...person,
+        id: existing.id,
+        slug: person.slug && person.slug.trim() ? person.slug.trim() : existing.slug,
+        created_at: existing.created_at,
         updated_at: now,
       };
       this.data.people[existingIndex] = updated;
       this.persist();
       return updated;
     } else {
-      const slug = person.slug || person.display_name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const baseSlug =
+        (person.slug || person.display_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "")) ||
+        `person-${crypto.randomBytes(3).toString("hex")}`;
+      const slug = this.data.people.some((p) => p.slug === baseSlug)
+        ? `${baseSlug}-${crypto.randomBytes(2).toString("hex")}`
+        : baseSlug;
       const newP: PersonProfile = {
         id: person.id || crypto.randomUUID(),
         slug,
@@ -672,14 +1080,16 @@ class Database {
     }
   }
 
+  async savePersonAsync(person: Partial<PersonProfile> & { display_name: string }): Promise<PersonProfile> {
+    return this.runAsyncMutation(() => this.savePerson(person));
+  }
+
   // --- Media Assets ---
   getMedia(): MediaAsset[] {
-    this.data = this.load();
-    return [...this.data.media];
+    return [...(this.data.media || [])];
   }
 
   getMediaById(id?: string): MediaAsset | undefined {
-    this.data = this.load();
     if (!id) return undefined;
     return this.data.media.find((m) => m.id === id);
   }
@@ -695,6 +1105,10 @@ class Database {
     return newAsset;
   }
 
+  async saveMediaAsync(asset: Omit<MediaAsset, "id" | "created_at">): Promise<MediaAsset> {
+    return this.runAsyncMutation(() => this.saveMedia(asset));
+  }
+
   deleteMedia(id: string): boolean {
     // Check if media is currently used in any content or collection
     const inContent = this.data.content.some((c) => c.cover_media_id === id);
@@ -705,6 +1119,10 @@ class Database {
     this.data.media = this.data.media.filter((m) => m.id !== id);
     this.persist();
     return true;
+  }
+
+  async deleteMediaAsync(id: string): Promise<boolean> {
+    return this.runAsyncMutation(() => this.deleteMedia(id));
   }
 
   // --- Revisions ---
@@ -730,6 +1148,16 @@ class Database {
     this.data.revisions.unshift(revision);
     this.persist();
     return revision;
+  }
+
+  async saveRevisionAsync(
+    itemId: string,
+    contentType: string,
+    snapshot: any,
+    changeSummary: string,
+    editorName = "Linda"
+  ): Promise<Revision> {
+    return this.runAsyncMutation(() => this.saveRevision(itemId, contentType, snapshot, changeSummary, editorName));
   }
 
   getRevisions(itemId: string): Revision[] {
@@ -768,10 +1196,13 @@ class Database {
     return restored;
   }
 
+  async restoreRevisionAsync(revisionId: string, editorName = "Linda"): Promise<ContentItem | undefined> {
+    return this.runAsyncMutation(() => this.restoreRevision(revisionId, editorName));
+  }
+
   // --- Site Settings & Security ---
   getSettings(): SiteSettings {
-    this.data = this.load();
-    return { ...this.data.settings };
+    return { ...(this.data.settings || {}) };
   }
 
   updateSettings(settings: Partial<SiteSettings>): SiteSettings {
@@ -783,6 +1214,10 @@ class Database {
     return this.data.settings;
   }
 
+  async updateSettingsAsync(settings: Partial<SiteSettings>): Promise<SiteSettings> {
+    return this.runAsyncMutation(() => this.updateSettings(settings));
+  }
+
   rotateAccessKey(newHash: string, newSalt: string): void {
     this.data.settings.owner_access_key_hash = newHash;
     this.data.settings.owner_access_key_salt = newSalt;
@@ -792,13 +1227,19 @@ class Database {
     this.persist();
   }
 
+  async rotateAccessKeyAsync(newHash: string, newSalt: string): Promise<void> {
+    return this.runAsyncMutation(() => this.rotateAccessKey(newHash, newSalt));
+  }
+
   // --- Users & Roles ---
   getUsers(): UserAccount[] {
     return [...this.data.users];
   }
 
   getUserByEmail(email: string): UserAccount | undefined {
-    this.data = this.load();
+    if (!getCloudKVConfig()) {
+      this.data = this.load();
+    }
     return this.data.users.find((u) => u.email.toLowerCase() === email.toLowerCase() && u.is_active);
   }
 
@@ -823,6 +1264,10 @@ class Database {
     return newUser;
   }
 
+  async addUserAsync(email: string, name: string, role: any): Promise<UserAccount> {
+    return this.runAsyncMutation(() => this.addUser(email, name, role));
+  }
+
   // --- Sessions (Stateless HMAC & Serverless Compatible) ---
   createSession(email: string, role: string): string {
     const sessionSecret = process.env.OWNER_ACCESS_KEY || "WildInk2026!AuthorVault_SecretSessionSigner";
@@ -838,6 +1283,10 @@ class Database {
     } catch {}
 
     return token;
+  }
+
+  async createSessionAsync(email: string, role: string): Promise<string> {
+    return this.runAsyncMutation(() => this.createSession(email, role));
   }
 
   validateSession(token: string): { email: string; role: string } | null {
@@ -866,7 +1315,9 @@ class Database {
 
     // 2. Legacy activeSessions in-memory/file fallback
     try {
-      this.data = this.load();
+      if (!getCloudKVConfig()) {
+        this.data = this.load();
+      }
       const now = Date.now();
       const session = this.data.activeSessions?.find((s) => s.token === token && s.expiresAt > now);
       if (session) return { email: session.email, role: session.role };
@@ -877,9 +1328,16 @@ class Database {
 
   destroySession(token: string) {
     try {
+      const prevLen = this.data.activeSessions.length;
       this.data.activeSessions = this.data.activeSessions.filter((s) => s.token !== token);
-      this.persist();
+      if (this.data.activeSessions.length !== prevLen) {
+        this.persist();
+      }
     } catch {}
+  }
+
+  async destroySessionAsync(token: string): Promise<void> {
+    return this.runAsyncMutation(() => this.destroySession(token));
   }
 
   // --- Newsletter Subscribers ---
@@ -891,6 +1349,14 @@ class Database {
     const normalized = email.trim().toLowerCase();
     const exists = this.data.subscribers.find((s) => s.email === normalized);
     if (exists) {
+      if (!exists.is_active) {
+        exists.is_active = true;
+        delete exists.unsubscribed_at;
+        exists.subscribed_at = new Date().toISOString();
+        exists.source_page = sourcePage;
+        this.persist();
+        return { success: true, message: "Welcome back to House of Wild Ink. Your subscription has been confirmed." };
+      }
       return { success: true, message: "You are already subscribed to the House of Wild Ink newsletter." };
     }
     this.data.subscribers.push({
@@ -903,6 +1369,10 @@ class Database {
     });
     this.persist();
     return { success: true, message: "Welcome to House of Wild Ink. Your subscription has been confirmed." };
+  }
+
+  async addSubscriberAsync(email: string, sourcePage = "/"): Promise<{ success: boolean; message: string }> {
+    return this.runAsyncMutation(() => this.addSubscriber(email, sourcePage));
   }
 
   unsubscribe(email: string): { success: boolean; message: string } {
@@ -918,6 +1388,10 @@ class Database {
     sub.unsubscribed_at = new Date().toISOString();
     this.persist();
     return { success: true, message: "You have been peacefully unsubscribed from the House of Wild Ink dispatches." };
+  }
+
+  async unsubscribeAsync(email: string): Promise<{ success: boolean; message: string }> {
+    return this.runAsyncMutation(() => this.unsubscribe(email));
   }
 
   deleteSubscriber(email: string): { success: boolean; message: string } {
@@ -951,6 +1425,10 @@ class Database {
     this.data.messages.unshift(msg);
     this.persist();
     return msg;
+  }
+
+  async saveMessageAsync(senderName: string, senderEmail: string, category: string, message: string): Promise<ContactMessage> {
+    return this.runAsyncMutation(() => this.saveMessage(senderName, senderEmail, category, message));
   }
 
   markMessageRead(id: string): void {
@@ -1042,7 +1520,17 @@ class Database {
     }
 
     this.persist();
-    syncToCloudKV("house_of_wild_analytics", this.data.analytics).catch(() => {});
+  }
+
+  async logTelemetryEventAsync(params: {
+    path: string;
+    contentType?: string;
+    eventType?: "pageview" | "engaged_read" | "scroll_complete" | "dwell_time" | "share" | "quote_copy" | "audio_play" | "audio_complete";
+    dwellSeconds?: number;
+    device?: "mobile" | "desktop" | "tablet";
+    referrer?: "direct" | "search" | "social" | "internal";
+  }): Promise<void> {
+    await this.runAsyncMutation(() => this.logTelemetryEvent(params));
   }
 
   logPageView(path: string, contentType: string, engaged = false, shared = false): void {
@@ -1072,7 +1560,10 @@ class Database {
       this.data.search_queries = this.data.search_queries.slice(0, 1000);
     }
     this.persist();
-    syncToCloudKV("house_of_wild_searches", this.data.search_queries).catch(() => {});
+  }
+
+  async logSearchQueryAsync(query: string, resultCount: number): Promise<void> {
+    await this.runAsyncMutation(() => this.logSearchQuery(query, resultCount));
   }
 
   logInteraction(
@@ -1093,7 +1584,14 @@ class Database {
       this.data.interaction_events = this.data.interaction_events.slice(0, 2000);
     }
     this.persist();
-    syncToCloudKV("house_of_wild_interactions", this.data.interaction_events).catch(() => {});
+  }
+
+  async logInteractionAsync(
+    eventType: "audio_play" | "audio_complete" | "theme_switch" | "character_spotlight" | "newsletter_signup" | "quote_copy",
+    path: string,
+    label?: string
+  ): Promise<void> {
+    await this.runAsyncMutation(() => this.logInteraction(eventType, path, label));
   }
 
   getAnalyticsSummary(range: "today" | "7d" | "30d" | "all" = "all"): AnalyticsSummary {
@@ -1269,24 +1767,56 @@ class Database {
     };
   }
 
-  async getAnalyticsSummaryAsync(range: "today" | "7d" | "30d" | "all" = "all"): Promise<AnalyticsSummary> {
-    try {
-      const cloudAnalytics = await syncFromCloudKV<DailyAnalytics[]>("house_of_wild_analytics");
-      if (cloudAnalytics && Array.isArray(cloudAnalytics)) {
-        this.data.analytics = cloudAnalytics;
-      }
-      const cloudSearches = await syncFromCloudKV<SearchQueryLog[]>("house_of_wild_searches");
-      if (cloudSearches && Array.isArray(cloudSearches)) {
-        this.data.search_queries = cloudSearches;
-      }
-      const cloudInteractions = await syncFromCloudKV<InteractionEventLog[]>("house_of_wild_interactions");
-      if (cloudInteractions && Array.isArray(cloudInteractions)) {
-        this.data.interaction_events = cloudInteractions;
-      }
-    } catch (e) {
-      console.warn("Error hydrating from cloud KV:", e);
-    }
+  async getAnalyticsSummaryAsync(range: "today" | "7d" | "30d" | "all" = "all", forceRefresh = true): Promise<AnalyticsSummary> {
+    await this.ensureHydrated(forceRefresh);
     return this.getAnalyticsSummary(range);
+  }
+
+  getStorageStatus(): {
+    connected: boolean;
+    provider: "upstash_redis" | "vercel_kv" | "local_filesystem";
+    mode: "cloud_kv" | "local_disk";
+    urlConfigured: boolean;
+    tokenConfigured: boolean;
+    isHydrated: boolean;
+    lastHydrationIso: string | null;
+    counts: {
+      content: number;
+      published: number;
+      drafts: number;
+      collections: number;
+      media: number;
+      analyticsDays: number;
+      totalViews: number;
+      subscribers: number;
+      messages: number;
+    };
+  } {
+    const config = getCloudKVConfig();
+    const content = this.data.content || [];
+    const analytics = this.data.analytics || [];
+    const totalViews = analytics.reduce((acc, curr) => acc + (curr.page_views || 0), 0);
+
+    return {
+      connected: !!config,
+      provider: config ? (process.env.UPSTASH_REDIS_REST_URL ? "upstash_redis" : "vercel_kv") : "local_filesystem",
+      mode: config ? "cloud_kv" : "local_disk",
+      urlConfigured: !!(process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL),
+      tokenConfigured: !!(process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN),
+      isHydrated: this.isHydrated,
+      lastHydrationIso: this.lastHydrationTime ? new Date(this.lastHydrationTime).toISOString() : null,
+      counts: {
+        content: content.length,
+        published: content.filter((c) => c.status === "published").length,
+        drafts: content.filter((c) => c.status === "draft").length,
+        collections: (this.data.collections || []).length,
+        media: (this.data.media || []).length,
+        analyticsDays: analytics.length,
+        totalViews,
+        subscribers: (this.data.subscribers || []).length,
+        messages: (this.data.messages || []).length,
+      },
+    };
   }
 }
 

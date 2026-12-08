@@ -5,7 +5,8 @@ import { Users2, CheckCircle, Mail, Send, Feather } from "lucide-react";
 
 export const dynamic = "force-dynamic";
 
-export default function InkRoomSubscribersPage() {
+export default async function InkRoomSubscribersPage() {
+  await db.ensureHydrated();
   const subscribers = db.getSubscribers();
 
   return (

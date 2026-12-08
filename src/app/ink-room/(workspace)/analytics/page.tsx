@@ -1,15 +1,13 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { AnalyticsSummary } from "@/lib/types";
 import {
-  BarChart3,
   Eye,
   BookOpen,
   Share2,
   Shield,
-  Heart,
   Clock,
   CheckCircle2,
   Headphones,
@@ -18,17 +16,34 @@ import {
   Monitor,
   Tablet,
   Compass,
-  ArrowRight,
   ExternalLink,
-  Edit,
   Sparkles,
-  Layers,
-  Filter,
   RefreshCw,
-  Copy,
   AlertCircle,
-  HelpCircle,
+  Database,
+  Cloud,
 } from "lucide-react";
+
+interface StorageStatusResponse {
+  connected: boolean;
+  provider: string;
+  mode: "cloud_kv" | "local_disk";
+  urlConfigured: boolean;
+  tokenConfigured: boolean;
+  isHydrated: boolean;
+  lastHydrationIso: string | null;
+  counts?: {
+    content: number;
+    published: number;
+    drafts: number;
+    collections: number;
+    media: number;
+    analyticsDays: number;
+    totalViews: number;
+    subscribers: number;
+    messages: number;
+  };
+}
 
 function formatSeconds(sec: number): string {
   if (!sec || sec <= 0) return "0s";
@@ -44,29 +59,75 @@ export default function InkRoomAnalyticsPage() {
   const [selectedFormat, setSelectedFormat] = useState<"all" | "poem" | "story" | "audio_story" | "essay">("all");
   const [summary, setSummary] = useState<AnalyticsSummary | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [lastRefreshed, setLastRefreshed] = useState<string>("");
 
-  const fetchAnalytics = (activeRange: "today" | "7d" | "30d" | "all") => {
+  const [storageStatus, setStorageStatus] = useState<StorageStatusResponse | null>(null);
+  const [syncingStorage, setSyncingStorage] = useState(false);
+  const [storageNotice, setStorageNotice] = useState<string | null>(null);
+
+  const fetchStorageStatus = useCallback(async () => {
+    try {
+      const res = await fetch("/api/ink-room/storage-status", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json().catch(() => null);
+      if (data && typeof data.connected === "boolean") {
+        setStorageStatus(data);
+      }
+    } catch {
+      // Non-fatal: storage status card stays hidden if unavailable
+    }
+  }, []);
+
+  const fetchAnalytics = useCallback(async (activeRange: "today" | "7d" | "30d" | "all") => {
     setIsLoading(true);
-    fetch(`/api/analytics?range=${activeRange}`)
-      .then((res) => {
-        if (!res.ok) throw new Error("Failed to load analytics");
-        return res.json();
-      })
-      .then((data: AnalyticsSummary) => {
-        setSummary(data);
-        setIsLoading(false);
-        setLastRefreshed(new Date().toLocaleTimeString());
-      })
-      .catch((err) => {
-        console.error("Analytics fetch error:", err);
-        setIsLoading(false);
-      });
-  };
+    setErrorMessage(null);
+    try {
+      const res = await fetch(`/api/analytics?range=${activeRange}`, { cache: "no-store" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to load analytics");
+      }
+      setSummary(data as AnalyticsSummary);
+      setLastRefreshed(new Date().toLocaleTimeString());
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Unable to fetch analytics data.");
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     fetchAnalytics(range);
-  }, [range]);
+  }, [range, fetchAnalytics]);
+
+  useEffect(() => {
+    fetchStorageStatus();
+  }, [fetchStorageStatus]);
+
+  const handleVerifyStorage = async () => {
+    setSyncingStorage(true);
+    setStorageNotice(null);
+    try {
+      const res = await fetch("/api/ink-room/storage-status", {
+        method: "POST",
+        cache: "no-store",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to verify storage");
+      }
+      if (data.status) {
+        setStorageStatus(data.status);
+      }
+      setStorageNotice(data.message || "Storage verified.");
+      await fetchAnalytics(range);
+    } catch (err: any) {
+      setStorageNotice(err?.message || "Storage sync failed.");
+    } finally {
+      setSyncingStorage(false);
+    }
+  };
 
   const filteredPages = (summary?.topPages || []).filter((page) => {
     if (selectedFormat === "all") return true;
@@ -79,16 +140,9 @@ export default function InkRoomAnalyticsPage() {
 
   // Calculate percentages for device and referrer cards safely
   const totalDeviceVisits = summary
-    ? (summary.readerPreferences?.devices.mobile || 0) +
-      (summary.readerPreferences?.devices.desktop || 0) +
-      (summary.readerPreferences?.devices.tablet || 0)
-    : 0;
-
-  const totalReferrals = summary
-    ? (summary.readerPreferences?.referrers.direct || 0) +
-      (summary.readerPreferences?.referrers.search || 0) +
-      (summary.readerPreferences?.referrers.social || 0) +
-      (summary.readerPreferences?.referrers.internal || 0)
+    ? (summary.readerPreferences?.devices?.mobile || 0) +
+      (summary.readerPreferences?.devices?.desktop || 0) +
+      (summary.readerPreferences?.devices?.tablet || 0)
     : 0;
 
   return (
@@ -111,6 +165,11 @@ export default function InkRoomAnalyticsPage() {
 
         {/* Time Window Switcher */}
         <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          {lastRefreshed && (
+            <span className="text-[11px] font-sans text-brand-forest/60 mr-1">
+              Updated {lastRefreshed}
+            </span>
+          )}
           <div className="bg-brand-cream/80 p-1 rounded-xl border border-brand-gold/30 flex items-center gap-1 shadow-2xs">
             {(
               [
@@ -137,8 +196,12 @@ export default function InkRoomAnalyticsPage() {
 
           <button
             type="button"
-            onClick={() => fetchAnalytics(range)}
+            onClick={() => {
+              fetchAnalytics(range);
+              fetchStorageStatus();
+            }}
             title="Refresh live telemetry"
+            aria-label="Refresh live telemetry"
             disabled={isLoading}
             className="p-2 rounded-xl bg-brand-parchment border border-brand-gold/40 text-brand-forest hover:bg-brand-cream transition cursor-pointer disabled:opacity-50"
           >
@@ -146,6 +209,63 @@ export default function InkRoomAnalyticsPage() {
           </button>
         </div>
       </div>
+
+      {errorMessage && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-sans flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
+
+      {/* Persistence & Storage Status Strip */}
+      {storageStatus && (
+        <div className="bg-brand-parchment rounded-2xl p-4 sm:p-5 border border-brand-gold/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="p-2 rounded-xl bg-brand-forest text-brand-gold-light shrink-0">
+              {storageStatus.connected ? <Cloud className="w-4 h-4 text-emerald-400" /> : <Database className="w-4 h-4 text-brand-coral" />}
+            </div>
+            <div className="text-xs font-sans space-y-0.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-bold text-brand-forest uppercase tracking-wider">
+                  Storage: {storageStatus.connected ? "Cloud KV Connected" : "Local Archive Disk"}
+                </span>
+                <span className="px-2 py-0.5 rounded-full bg-brand-cream border border-brand-gold/30 text-[10px] font-mono text-brand-forest/80">
+                  {storageStatus.provider}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                    storageStatus.isHydrated
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-amber-100 text-amber-800"
+                  }`}
+                >
+                  {storageStatus.isHydrated ? "Hydrated" : "Pending Hydration"}
+                </span>
+              </div>
+              {storageStatus.counts && (
+                <p className="text-[11px] text-brand-forest/70">
+                  {storageStatus.counts.published} published · {storageStatus.counts.drafts} drafts ·{" "}
+                  {storageStatus.counts.collections} collections · {storageStatus.counts.subscribers} subscribers ·{" "}
+                  {storageStatus.counts.messages} messages
+                </p>
+              )}
+              {storageNotice && (
+                <p className="text-[11px] text-emerald-700 font-medium">{storageNotice}</p>
+              )}
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleVerifyStorage}
+            disabled={syncingStorage}
+            className="px-3.5 py-2 rounded-xl bg-brand-cream border border-brand-gold/40 text-brand-forest hover:bg-white text-xs font-sans font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${syncingStorage ? "animate-spin" : ""}`} />
+            <span>{syncingStorage ? "Syncing..." : "Verify & Sync"}</span>
+          </button>
+        </div>
+      )}
 
       {/* 6 Executive KPI Scorecards */}
       <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
@@ -159,7 +279,7 @@ export default function InkRoomAnalyticsPage() {
               <Eye className="w-4 h-4 text-brand-forest/70" />
             </div>
             <span className="font-display text-3xl font-bold text-brand-forest">
-              {summary ? summary.totalViews.toLocaleString() : "—"}
+              {summary ? (summary.totalViews ?? 0).toLocaleString() : "—"}
             </span>
           </div>
           <p className="text-[10px] font-sans text-brand-forest/60 mt-3 pt-2 border-t border-brand-gold/15">
@@ -177,7 +297,7 @@ export default function InkRoomAnalyticsPage() {
               <BookOpen className="w-4 h-4 text-brand-coral" />
             </div>
             <span className="font-display text-3xl font-bold text-brand-forest">
-              {summary ? summary.totalEngaged.toLocaleString() : "—"}
+              {summary ? (summary.totalEngaged ?? 0).toLocaleString() : "—"}
             </span>
           </div>
           <p className="text-[10px] font-sans text-brand-coral font-medium mt-3 pt-2 border-t border-brand-gold/15">
@@ -195,7 +315,7 @@ export default function InkRoomAnalyticsPage() {
               <CheckCircle2 className="w-4 h-4 text-emerald-700" />
             </div>
             <span className="font-display text-3xl font-bold text-brand-forest">
-              {summary ? `${summary.completionRate}%` : "—"}
+              {summary ? `${summary.completionRate ?? 0}%` : "—"}
             </span>
           </div>
           <p className="text-[10px] font-sans text-emerald-800 font-medium mt-3 pt-2 border-t border-brand-gold/15">
@@ -213,11 +333,11 @@ export default function InkRoomAnalyticsPage() {
               <Clock className="w-4 h-4 text-brand-gold" />
             </div>
             <span className="font-display text-3xl font-bold text-brand-forest">
-              {summary ? formatSeconds(summary.averageDwellSeconds) : "—"}
+              {summary ? formatSeconds(summary.averageDwellSeconds || 0) : "—"}
             </span>
           </div>
           <p className="text-[10px] font-sans text-brand-forest/60 mt-3 pt-2 border-t border-brand-gold/15">
-            Total {summary ? Math.round(summary.totalDwellSeconds / 60) : 0} min spent reading
+            Total {summary ? Math.round((summary.totalDwellSeconds || 0) / 60) : 0} min spent reading
           </p>
         </div>
 
@@ -231,7 +351,7 @@ export default function InkRoomAnalyticsPage() {
               <Share2 className="w-4 h-4 text-brand-coral" />
             </div>
             <span className="font-display text-3xl font-bold text-brand-forest">
-              {summary ? (summary.totalShares + (summary.totalQuoteCopies || 0)).toLocaleString() : "—"}
+              {summary ? ((summary.totalShares || 0) + (summary.totalQuoteCopies || 0)).toLocaleString() : "—"}
             </span>
           </div>
           <p className="text-[10px] font-sans text-brand-forest/60 mt-3 pt-2 border-t border-brand-gold/15">
@@ -435,6 +555,12 @@ export default function InkRoomAnalyticsPage() {
               </thead>
               <tbody className="divide-y divide-brand-gold/15">
                 {filteredPages.map((page, idx) => {
+                  const views = page.views || 0;
+                  const engaged = page.engaged || 0;
+                  const completions = page.completions || 0;
+                  const shares = page.shares || 0;
+                  const quoteCopies = page.quoteCopies || 0;
+
                   const formatPill =
                     page.type === "poem"
                       ? { label: "Poem", color: "bg-red-50 text-red-800 border-red-200" }
@@ -464,30 +590,30 @@ export default function InkRoomAnalyticsPage() {
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right font-display font-bold text-sm text-brand-forest">
-                        {page.views.toLocaleString()}
+                        {views.toLocaleString()}
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <span className="font-display font-bold text-sm text-brand-coral">
-                          {page.engaged.toLocaleString()}
+                          {engaged.toLocaleString()}
                         </span>
                         <span className="text-[10px] text-brand-forest/50 block">
-                          {page.views > 0 ? Math.round((page.engaged / page.views) * 100) : 0}% rate
+                          {views > 0 ? Math.round((engaged / views) * 100) : 0}% rate
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <span className="font-display font-bold text-sm text-emerald-800">
-                          {page.completions.toLocaleString()}
+                          {completions.toLocaleString()}
                         </span>
                         <span className="text-[10px] text-brand-forest/50 block">
-                          {page.engaged > 0 ? Math.round((page.completions / page.engaged) * 100) : 0}% of readers
+                          {engaged > 0 ? Math.round((completions / engaged) * 100) : 0}% of readers
                         </span>
                       </td>
                       <td className="py-3.5 px-4 text-right">
                         <span className="font-display font-bold text-sm text-brand-gold">
-                          {(page.shares + (page.quoteCopies || 0)).toLocaleString()}
+                          {(shares + quoteCopies).toLocaleString()}
                         </span>
                         <span className="text-[10px] text-brand-forest/50 block">
-                          {page.shares} shares · {page.quoteCopies || 0} quotes
+                          {shares} shares · {quoteCopies} quotes
                         </span>
                       </td>
                       <td className="py-3.5 px-6 text-right">
@@ -515,7 +641,7 @@ export default function InkRoomAnalyticsPage() {
               No telemetry captured for {selectedFormat === "all" ? "this period" : `${selectedFormat} works`}
             </p>
             <p className="text-xs font-reading italic text-brand-forest/60 max-w-md mx-auto">
-              Real telemetry will populate here as readers explore Linda's verses, dramas, and audio stories.
+              Real telemetry will populate here as readers explore Linda&apos;s verses, dramas, and audio stories.
             </p>
           </div>
         )}
@@ -543,14 +669,14 @@ export default function InkRoomAnalyticsPage() {
               <h4 className="text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest/80">
                 Top Keywords Searched in Villa Search
               </h4>
-              {summary && summary.searchMetrics?.topQueries?.length > 0 ? (
+              {(summary?.searchMetrics?.topQueries?.length ?? 0) > 0 ? (
                 <div className="flex flex-wrap gap-2">
-                  {summary.searchMetrics.topQueries.map((q, idx) => (
+                  {summary!.searchMetrics.topQueries.map((q, idx) => (
                     <span
                       key={idx}
                       className="px-3 py-1 rounded-full bg-brand-cream border border-brand-gold/30 text-xs font-reading italic text-brand-forest inline-flex items-center gap-1.5"
                     >
-                      <span>"{q.query}"</span>
+                      <span>&ldquo;{q.query}&rdquo;</span>
                       <span className="text-[10px] font-sans font-bold not-italic px-1.5 py-0.2 rounded-full bg-brand-forest text-brand-cream">
                         {q.count}
                       </span>
@@ -564,23 +690,23 @@ export default function InkRoomAnalyticsPage() {
               )}
             </div>
 
-            {/* Zero-Result Search Queries (Content Opportunities) */}
+            {/* Zero-Result Search Queries */}
             <div className="mt-6 space-y-2 p-4 bg-amber-50/70 rounded-xl border border-amber-200/80">
               <div className="flex items-center gap-2 text-amber-900 font-sans font-semibold text-xs">
                 <Sparkles className="w-3.5 h-3.5 text-amber-700" />
                 <span>Editorial Opportunity: Queries with 0 Results</span>
               </div>
               <p className="font-reading text-xs text-amber-900/80">
-                These are concepts readers searched for that are not yet in the archives — ideas for Linda's upcoming pieces:
+                These are concepts readers searched for that are not yet in the archives — ideas for Linda&apos;s upcoming pieces:
               </p>
-              {summary && summary.searchMetrics?.zeroResultQueries?.length > 0 ? (
+              {(summary?.searchMetrics?.zeroResultQueries?.length ?? 0) > 0 ? (
                 <div className="flex flex-wrap gap-1.5 pt-1">
-                  {summary.searchMetrics.zeroResultQueries.map((q, idx) => (
+                  {summary!.searchMetrics.zeroResultQueries.map((q, idx) => (
                     <span
                       key={idx}
                       className="px-2.5 py-0.5 rounded-md bg-white border border-amber-300 text-xs text-amber-950 font-reading italic"
                     >
-                      "{q.query}" ({q.count})
+                      &ldquo;{q.query}&rdquo; ({q.count})
                     </span>
                   ))}
                 </div>
@@ -646,7 +772,7 @@ export default function InkRoomAnalyticsPage() {
                   </span>
                   <span className="font-display text-lg font-bold text-brand-forest">
                     {totalDeviceVisits > 0
-                      ? Math.round(((summary?.readerPreferences?.devices.mobile || 0) / totalDeviceVisits) * 100)
+                      ? Math.round(((summary?.readerPreferences?.devices?.mobile || 0) / totalDeviceVisits) * 100)
                       : 0}
                     %
                   </span>
@@ -659,7 +785,7 @@ export default function InkRoomAnalyticsPage() {
                   </span>
                   <span className="font-display text-lg font-bold text-brand-forest">
                     {totalDeviceVisits > 0
-                      ? Math.round(((summary?.readerPreferences?.devices.desktop || 0) / totalDeviceVisits) * 100)
+                      ? Math.round(((summary?.readerPreferences?.devices?.desktop || 0) / totalDeviceVisits) * 100)
                       : 0}
                     %
                   </span>
@@ -672,7 +798,7 @@ export default function InkRoomAnalyticsPage() {
                   </span>
                   <span className="font-display text-lg font-bold text-brand-forest">
                     {totalDeviceVisits > 0
-                      ? Math.round(((summary?.readerPreferences?.devices.tablet || 0) / totalDeviceVisits) * 100)
+                      ? Math.round(((summary?.readerPreferences?.devices?.tablet || 0) / totalDeviceVisits) * 100)
                       : 0}
                     %
                   </span>
@@ -689,25 +815,25 @@ export default function InkRoomAnalyticsPage() {
                 <div className="p-2 rounded-lg bg-brand-cream/60 border border-brand-gold/20">
                   <span className="text-[10px] text-brand-forest/60 block uppercase font-bold">Direct</span>
                   <span className="font-bold text-brand-forest">
-                    {summary?.readerPreferences?.referrers.direct || 0}
+                    {summary?.readerPreferences?.referrers?.direct || 0}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-brand-cream/60 border border-brand-gold/20">
                   <span className="text-[10px] text-brand-forest/60 block uppercase font-bold">Search</span>
                   <span className="font-bold text-brand-forest">
-                    {summary?.readerPreferences?.referrers.search || 0}
+                    {summary?.readerPreferences?.referrers?.search || 0}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-brand-cream/60 border border-brand-gold/20">
                   <span className="text-[10px] text-brand-forest/60 block uppercase font-bold">Social</span>
                   <span className="font-bold text-brand-forest">
-                    {summary?.readerPreferences?.referrers.social || 0}
+                    {summary?.readerPreferences?.referrers?.social || 0}
                   </span>
                 </div>
                 <div className="p-2 rounded-lg bg-brand-cream/60 border border-brand-gold/20">
                   <span className="text-[10px] text-brand-forest/60 block uppercase font-bold">Internal</span>
                   <span className="font-bold text-brand-forest">
-                    {summary?.readerPreferences?.referrers.internal || 0}
+                    {summary?.readerPreferences?.referrers?.internal || 0}
                   </span>
                 </div>
               </div>
@@ -734,9 +860,9 @@ export default function InkRoomAnalyticsPage() {
           </span>
         </div>
 
-        {summary && summary.audioMetrics?.pieces?.length > 0 ? (
+        {(summary?.audioMetrics?.pieces?.length ?? 0) > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {summary.audioMetrics.pieces.map((piece, idx) => (
+            {summary!.audioMetrics.pieces.map((piece, idx) => (
               <div
                 key={idx}
                 className="p-4 rounded-xl bg-brand-cream/70 border border-brand-gold/20 flex flex-col justify-between space-y-3"
@@ -768,7 +894,7 @@ export default function InkRoomAnalyticsPage() {
               No audio plays logged in this time range
             </p>
             <p className="text-xs font-reading italic text-brand-forest/60 mt-1">
-              Spoken word listening sessions and completions will appear here as visitors listen to Linda's narrations.
+              Spoken word listening sessions and completions will appear here as visitors listen to Linda&apos;s narrations.
             </p>
           </div>
         )}

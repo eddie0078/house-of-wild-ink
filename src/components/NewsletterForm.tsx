@@ -10,7 +10,8 @@ export function NewsletterForm({ sourcePage = "/" }: { sourcePage?: string }) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!email || !email.includes("@")) {
+    const trimmedEmail = email.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
       setStatus("error");
       setMessage("Please enter a valid email address.");
       return;
@@ -23,9 +24,9 @@ export function NewsletterForm({ sourcePage = "/" }: { sourcePage?: string }) {
       const res = await fetch("/api/newsletter", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, sourcePage }),
+        body: JSON.stringify({ email: trimmedEmail, sourcePage }),
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(data.error || "Subscription failed");
@@ -36,7 +37,7 @@ export function NewsletterForm({ sourcePage = "/" }: { sourcePage?: string }) {
       setEmail("");
     } catch (err: any) {
       setStatus("error");
-      setMessage(err.message || "Unable to complete subscription. Please try again.");
+      setMessage(err?.message || "Unable to complete subscription. Please try again.");
     }
   };
 

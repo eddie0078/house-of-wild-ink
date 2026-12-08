@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInkRoomSession } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -19,6 +22,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated || !auth.user) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -30,7 +34,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing revisionId" }, { status: 400 });
     }
 
-    const restored = db.restoreRevision(revisionId, auth.user.name);
+    const restored = await db.restoreRevisionAsync(revisionId, auth.user.name);
     if (!restored) {
       return NextResponse.json({ error: "Revision not found" }, { status: 404 });
     }

@@ -17,6 +17,7 @@ interface AudioStoryProps {
 }
 
 export async function generateMetadata({ params }: AudioStoryProps): Promise<Metadata> {
+  await db.ensureHydrated();
   const { slug } = await params;
   const item = db.getContentBySlug(slug);
   if (!item || item.content_type !== "audio_story") {
@@ -41,6 +42,7 @@ function getYouTubeEmbedUrl(url?: string): string | null {
 }
 
 export default async function AudioStoryDetailPage({ params }: AudioStoryProps) {
+  await db.ensureHydrated();
   const { slug } = await params;
   const item = db.getContentBySlug(slug);
 

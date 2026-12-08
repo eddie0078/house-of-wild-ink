@@ -4,15 +4,19 @@ import path from "node:path";
 import { db } from "@/lib/db";
 import { getInkRoomSession } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB
 const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 export async function GET() {
+  await db.ensureHydrated();
   const media = db.getMedia();
   return NextResponse.json({ media });
 }
 
 export async function POST(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -56,7 +60,7 @@ export async function POST(req: NextRequest) {
     const buffer = Buffer.from(bytes);
     fs.writeFileSync(filePath, buffer);
 
-    const asset = db.saveMedia({
+    const asset = await db.saveMediaAsync({
       filename: file.name,
       storage_url: `/uploads/${filename}`,
       mime_type: file.type,
@@ -76,6 +80,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  await db.ensureHydrated();
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -87,7 +92,7 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: "Missing media ID" }, { status: 400 });
   }
 
-  const deleted = db.deleteMedia(id);
+  const deleted = await db.deleteMediaAsync(id);
   if (!deleted) {
     return NextResponse.json(
       { error: "Cannot delete media: It is currently referenced by an active story, poem, or collection." },

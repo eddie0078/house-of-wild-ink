@@ -12,6 +12,7 @@ interface EssayPageProps {
 }
 
 export async function generateMetadata({ params }: EssayPageProps): Promise<Metadata> {
+  await db.ensureHydrated();
   const { slug } = await params;
   const item = db.getContentBySlug(slug);
   if (!item || !["essay", "article", "reflection"].includes(item.content_type)) {
@@ -27,6 +28,7 @@ export async function generateMetadata({ params }: EssayPageProps): Promise<Meta
 }
 
 export default async function EssayDetailPage({ params }: EssayPageProps) {
+  await db.ensureHydrated();
   const { slug } = await params;
   const item = db.getContentBySlug(slug);
 

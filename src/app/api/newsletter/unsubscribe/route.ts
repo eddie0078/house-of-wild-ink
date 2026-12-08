@@ -17,7 +17,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please provide a valid email address." }, { status: 400 });
     }
 
-    const result = db.unsubscribe(email);
+    await db.ensureHydrated();
+    const result = await db.unsubscribeAsync(email);
     return NextResponse.json(result);
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to process unsubscribe request" }, { status: 500 });
@@ -33,7 +34,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(new URL("/unsubscribe?error=invalid_email", req.url));
     }
 
-    const result = db.unsubscribe(email);
+    await db.ensureHydrated();
+    const result = await db.unsubscribeAsync(email);
     if (result.success) {
       return NextResponse.redirect(new URL("/unsubscribe?status=unsubscribed", req.url));
     } else {

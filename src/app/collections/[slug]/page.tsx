@@ -14,6 +14,7 @@ interface CollectionPageProps {
 }
 
 export async function generateMetadata({ params }: CollectionPageProps): Promise<Metadata> {
+  await db.ensureHydrated();
   const { slug } = await params;
   const collection = db.getCollectionBySlug(slug);
   if (!collection) return { title: "Collection Not Found" };
@@ -34,6 +35,7 @@ export async function generateMetadata({ params }: CollectionPageProps): Promise
 }
 
 export default async function CollectionDetailPage({ params }: CollectionPageProps) {
+  await db.ensureHydrated();
   const { slug } = await params;
   const collection = db.getCollectionBySlug(slug);
 
@@ -42,9 +44,16 @@ export default async function CollectionDetailPage({ params }: CollectionPagePro
   }
 
   // Fetch the works in the EXACT ordered sequence specified in The Ink Room
-  const orderedWorks = collection.item_ids
-    .map((id) => db.getContentById(id))
-    .filter((item): item is NonNullable<typeof item> => item !== undefined && item.status === "published");
+  const listedIds = new Set(collection.item_ids);
+  const linkedExtraWorks = db
+    .getContentItems({ status: "published", collectionId: collection.id })
+    .filter((item) => !listedIds.has(item.id));
+  const orderedWorks = [
+    ...collection.item_ids
+      .map((id) => db.getContentById(id))
+      .filter((item): item is NonNullable<typeof item> => item !== undefined && item.status === "published"),
+    ...linkedExtraWorks,
+  ];
 
   const poemCount = orderedWorks.filter((w) => w.content_type === "poem").length;
   const reflectionCount = orderedWorks.filter((w) => w.content_type === "reflection").length;

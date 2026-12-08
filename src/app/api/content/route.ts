@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInkRoomSession, hasPermission } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest) {
+  await db.ensureHydrated();
   const { searchParams } = new URL(req.url);
   const type = searchParams.get("type") || undefined;
   const status = searchParams.get("status") || "published";
@@ -22,6 +25,7 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    await db.ensureHydrated();
     const auth = await getInkRoomSession();
     if (!auth.isAuthenticated || !auth.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -41,7 +45,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const saved = db.saveContentItem(body, auth.user.name || "Author");
+    const saved = await db.saveContentItemAsync(body, auth.user.name || "Author");
     return NextResponse.json({ item: saved });
   } catch (err: any) {
     return NextResponse.json({ error: err.message || "Failed to save content" }, { status: 500 });
@@ -50,6 +54,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    await db.ensureHydrated();
     const auth = await getInkRoomSession();
     if (!auth.isAuthenticated || !auth.user) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -76,12 +81,18 @@ export async function DELETE(req: NextRequest) {
 
     // Create a safety revision snapshot in the vault before deletion so it can be restored
     try {
-      db.saveRevision(id, item.content_type, item, `Pre-deletion safety snapshot of '${item.title}'`);
+      await db.saveRevisionAsync(
+        id,
+        item.content_type,
+        item,
+        `Pre-deletion safety snapshot of '${item.title}'`,
+        auth.user.name || "Linda"
+      );
     } catch (err) {
       console.warn("Failed to create pre-deletion revision snapshot:", err);
     }
 
-    const success = db.deleteContentItem(id);
+    const success = await db.deleteContentItemAsync(id);
     if (!success) {
       return NextResponse.json({ error: "Failed to delete item from database" }, { status: 500 });
     }

@@ -19,7 +19,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function AudioStoriesPage() {
+export default async function AudioStoriesPage() {
+  await db.ensureHydrated();
   const audioStories = db.getContentItems({ type: "audio_story", status: "published" });
 
   return (

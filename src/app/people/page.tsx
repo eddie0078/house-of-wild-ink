@@ -15,7 +15,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function PeoplePage() {
+export default async function PeoplePage() {
+  await db.ensureHydrated();
   const people = db.getPeople(true);
 
   return (

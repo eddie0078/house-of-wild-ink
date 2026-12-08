@@ -215,7 +215,7 @@ export function StoryReader({
                   className={`px-3 py-1 rounded-full text-xs font-sans transition-all cursor-pointer ${
                     selectedCharacter === null
                       ? "bg-brand-forest text-brand-cream font-bold shadow-xs"
-                      : "bg-white/80 text-brand-forest hover:bg-white border border-brand-gold/25"
+                      : "bg-brand-parchment text-brand-forest hover:bg-brand-cream border border-brand-gold/25"
                   }`}
                 >
                   All Roles
@@ -229,7 +229,7 @@ export function StoryReader({
                     className={`px-3 py-1 rounded-full text-xs font-sans font-medium transition-all cursor-pointer ${
                       selectedCharacter === name
                         ? "bg-brand-coral text-white font-bold shadow-xs scale-105"
-                        : "bg-white/80 text-brand-forest hover:bg-white border border-brand-gold/25"
+                        : "bg-brand-parchment text-brand-forest hover:bg-brand-cream border border-brand-gold/25"
                     }`}
                   >
                     🎭 {name}
@@ -261,9 +261,11 @@ export function StoryReader({
                 let spotlightClass = "";
                 if (selectedCharacter) {
                   if (isBlockCharacter || isBlockDialogue) {
-                    spotlightClass = isSpeakerSelected ? "drama-highlighted" : "drama-dimmed";
+                    spotlightClass = isSpeakerSelected
+                      ? "drama-highlighted"
+                      : `drama-dimmed ${tone === "night" ? "!text-[#E2D9C8]/60" : ""}`;
                   } else if (isBlockDirection) {
-                    spotlightClass = "drama-dimmed";
+                    spotlightClass = `drama-dimmed ${tone === "night" ? "!text-[#E2D9C8]/60" : ""}`;
                   }
                 }
 
@@ -331,8 +333,8 @@ export function StoryReader({
                   <span>Table of Contents · Chapters</span>
                 </div>
                 <ol className="space-y-2 text-sm font-reading">
-                  {chapters.map((ch) => (
-                    <li key={ch.id} className={ch.level === 3 ? "pl-5 text-xs italic" : "font-medium"}>
+                  {chapters.map((ch, idx) => (
+                    <li key={`${ch.id}-${idx}`} className={ch.level === 3 ? "pl-5 text-xs italic" : "font-medium"}>
                       <a
                         href={`#${ch.id}`}
                         className="text-brand-forest hover:text-brand-coral hover:underline transition-colors flex items-center gap-2"

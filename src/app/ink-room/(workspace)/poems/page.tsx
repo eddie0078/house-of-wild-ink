@@ -6,7 +6,8 @@ import { DeleteActionButton } from "@/components/DeleteActionButton";
 
 export const dynamic = "force-dynamic";
 
-export default function InkRoomPoemsPage() {
+export default async function InkRoomPoemsPage() {
+  await db.ensureHydrated();
   const poems = db.getContentItems({ type: "poem" });
   const collections = db.getCollections();
 

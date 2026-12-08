@@ -5,6 +5,7 @@ import { getAuthoritativeUrl } from "@/lib/taxonomy";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
+  await db.ensureHydrated();
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") || "").toLowerCase().trim();
   const type = searchParams.get("type");

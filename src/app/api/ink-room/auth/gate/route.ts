@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyAccessKey, checkRateLimit, resetRateLimit } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   try {
     const ip = req.headers.get("x-forwarded-for") || "client-local";
@@ -19,6 +21,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    await db.ensureHydrated();
     const settings = db.getSettings();
     const isValid = verifyAccessKey(
       key,

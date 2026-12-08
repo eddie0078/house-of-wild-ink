@@ -25,7 +25,8 @@ export function QuoteCarousel({ quotes }: { quotes: NotebookQuote[] }) {
 
   if (!quotes || quotes.length === 0) return null;
 
-  const current = quotes[currentIndex];
+  const safeIndex = currentIndex % quotes.length;
+  const current = quotes[safeIndex];
 
   const handlePrev = () => {
     setCurrentIndex((prev) => (prev - 1 + quotes.length) % quotes.length);

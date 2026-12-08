@@ -64,7 +64,8 @@ export function Navigation() {
         {/* Desktop Navigation (Available on xl screens and wider with zero wrapping) */}
         <nav className="hidden xl:flex items-center gap-1 2xl:gap-1.5 shrink-0" aria-label="Main Navigation">
           {navLinks.map((link) => {
-            const isActive = pathname === link.href;
+            const isActive =
+              pathname === link.href || (link.href !== "/" && pathname.startsWith(`${link.href}/`));
             return (
               <Link
                 key={link.href}
@@ -160,7 +161,8 @@ export function Navigation() {
           </div>
 
           {navLinks.map((link) => {
-            const isActive = pathname === link.href;
+            const isActive =
+              pathname === link.href || (link.href !== "/" && pathname.startsWith(`${link.href}/`));
             return (
               <Link
                 key={link.href}

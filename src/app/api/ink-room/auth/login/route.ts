@@ -2,8 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { verifyAccessKey } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   try {
+    await db.ensureHydrated();
     const body = await req.json();
     const { email, key } = body || {};
 
@@ -48,7 +51,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const sessionToken = db.createSession(user.email, user.role);
+    const sessionToken = await db.createSessionAsync(user.email, user.role);
 
     const res = NextResponse.json({
       success: true,

@@ -20,7 +20,7 @@ export function AudioPlayButton({ track, variant = "pill", className = "" }: Aud
     if (variant === "icon") return null;
     return (
       <Link
-        href={track.slug ? `/stories/${track.slug}` : "/stories"}
+        href={track.slug ? `/audio-stories/${track.slug}` : "/audio-stories"}
         className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-stone-100 hover:bg-stone-200 border border-stone-300 text-[#64746E] hover:text-[#182C25] text-xs font-sans transition-colors cursor-pointer ${className}`}
         title="Audio recording currently in production. Click to read script."
       >

@@ -2,20 +2,14 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
-import { db } from "@/lib/db";
 import { Subscriber } from "@/lib/types";
 import {
   Send,
   ArrowLeft,
-  Mail,
-  Sparkles,
   CheckCircle2,
-  Clock,
   Eye,
   Feather,
-  Users2,
   AlertCircle,
-  Copy,
 } from "lucide-react";
 import { BougainvilleaBractCluster, BougainvilleaDivider } from "@/components/Bougainvillea";
 
@@ -44,43 +38,61 @@ Linda Emefa Daniels (DEFFA)`
   const [isSending, setIsSending] = useState(false);
   const [sentSuccess, setSentSuccess] = useState(false);
   const [sentCount, setSentCount] = useState(0);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/subscribers")
-      .then((res) => res.json())
+    let cancelled = false;
+    fetch("/api/subscribers", { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "Failed to load subscribers");
+        return data;
+      })
       .then((data) => {
-        if (data.subscribers) {
+        if (!cancelled && Array.isArray(data.subscribers)) {
           setSubscribers(data.subscribers);
         }
       })
       .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const handleSendBroadcast = async () => {
-    if (!subject || !bodyText) return;
+    if (!subject.trim() || !bodyText.trim()) {
+      setErrorMessage("Please provide both a subject line and letter content.");
+      return;
+    }
+
     setIsSending(true);
+    setSentSuccess(false);
+    setErrorMessage(null);
 
     try {
       const res = await fetch("/api/broadcast", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          subject,
+          subject: subject.trim(),
           preheader,
           stationeryTheme,
           bodyText,
         }),
       });
 
-      const data = await res.json();
-      setIsSending(false);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.error || "Failed to dispatch broadcast");
+      }
+
       setSentSuccess(true);
-      setSentCount(data.recipientCount || subscribers.length || 1);
-    } catch {
+      setSentCount(typeof data.recipientCount === "number" ? data.recipientCount : subscribers.length);
+    } catch (err: any) {
+      setErrorMessage(err?.message || "Failed to dispatch broadcast. Please try again.");
+    } finally {
       setIsSending(false);
-      // Fallback simulation
-      setSentSuccess(true);
-      setSentCount(subscribers.length || 1);
     }
   };
 
@@ -95,6 +107,7 @@ Linda Emefa Daniels (DEFFA)`
             href="/ink-room/subscribers"
             className="p-2 rounded-xl bg-brand-cream hover:bg-brand-parchment text-brand-forest border border-brand-gold/30 transition-colors"
             title="Back to Subscribers"
+            aria-label="Back to Subscribers"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
@@ -106,7 +119,7 @@ Linda Emefa Daniels (DEFFA)`
               </h1>
             </div>
             <span className="text-xs font-sans text-brand-forest/70">
-              Draft & dispatch verified literary mailings to your reader circle ({subscribers.length} active readers)
+              Draft &amp; dispatch verified literary mailings to your reader circle ({subscribers.length} active readers)
             </span>
           </div>
         </div>
@@ -114,13 +127,20 @@ Linda Emefa Daniels (DEFFA)`
         <button
           type="button"
           onClick={handleSendBroadcast}
-          disabled={isSending || sentSuccess}
+          disabled={isSending}
           className="px-6 py-2.5 rounded-full bg-brand-coral hover:bg-brand-coral/90 disabled:opacity-50 text-brand-cream text-xs font-semibold uppercase tracking-wider shadow-sm flex items-center gap-2 cursor-pointer transition-all"
         >
           <Send className="w-3.5 h-3.5" />
-          <span>{isSending ? "Dispatching..." : sentSuccess ? "Broadcast Dispatched" : "Dispatch Broadcast"}</span>
+          <span>{isSending ? "Dispatching..." : "Dispatch Broadcast"}</span>
         </button>
       </div>
+
+      {errorMessage && (
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-sans flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+          <span>{errorMessage}</span>
+        </div>
+      )}
 
       {sentSuccess && (
         <div className="p-6 rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-900 flex items-start gap-3 shadow-xs">
@@ -147,7 +167,10 @@ Linda Emefa Daniels (DEFFA)`
                 type="text"
                 required
                 value={subject}
-                onChange={(e) => setSubject(e.target.value)}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  setSentSuccess(false);
+                }}
                 placeholder="E.g., A Letter from the Stone Villa..."
                 className="w-full px-4 py-2.5 rounded-xl bg-brand-cream text-brand-ink text-sm font-sans border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
               />
@@ -160,7 +183,10 @@ Linda Emefa Daniels (DEFFA)`
               <input
                 type="text"
                 value={preheader}
-                onChange={(e) => setPreheader(e.target.value)}
+                onChange={(e) => {
+                  setPreheader(e.target.value);
+                  setSentSuccess(false);
+                }}
                 placeholder="Brief summary visible in email notifications..."
                 className="w-full px-4 py-2 rounded-xl bg-brand-cream text-brand-ink text-xs font-sans border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
               />
@@ -180,7 +206,7 @@ Linda Emefa Daniels (DEFFA)`
                   <button
                     key={st.id}
                     type="button"
-                    onClick={() => setStationeryTheme(st.id as any)}
+                    onClick={() => setStationeryTheme(st.id as "parchment" | "sepia" | "night")}
                     className={`p-3 rounded-xl border text-xs font-sans font-medium transition cursor-pointer text-center ${st.bg} ${st.border} ${
                       stationeryTheme === st.id ? "ring-2 ring-brand-coral font-bold" : "opacity-80 hover:opacity-100"
                     }`}
@@ -206,7 +232,10 @@ Linda Emefa Daniels (DEFFA)`
               rows={14}
               required
               value={bodyText}
-              onChange={(e) => setBodyText(e.target.value)}
+              onChange={(e) => {
+                setBodyText(e.target.value);
+                setSentSuccess(false);
+              }}
               className="w-full p-4 rounded-xl bg-brand-cream text-brand-ink font-reading text-base leading-relaxed border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
             />
           </div>
@@ -272,7 +301,7 @@ Linda Emefa Daniels (DEFFA)`
                 Linda Emefa Daniels
               </p>
               <p className="text-[11px] font-sans opacity-60">
-                Author & Creator · House of Wild Ink (DEFFA)
+                Author &amp; Creator · House of Wild Ink (DEFFA)
               </p>
               <p className="text-[10px] font-sans opacity-50 pt-3">
                 You are receiving this because you subscribed at houseofwildink.com.

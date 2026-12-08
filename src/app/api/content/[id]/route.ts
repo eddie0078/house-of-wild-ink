@@ -2,7 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { db } from "@/lib/db";
 import { getInkRoomSession, hasPermission } from "@/lib/auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  await db.ensureHydrated();
   const { id } = await params;
   const item = db.getContentById(id);
 
@@ -21,6 +24,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
 }
 
 export async function DELETE(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  await db.ensureHydrated();
   const { id } = await params;
   const auth = await getInkRoomSession();
   if (!auth.isAuthenticated || !auth.user) {
@@ -31,7 +35,7 @@ export async function DELETE(req: NextRequest, { params }: { params: Promise<{ i
     return NextResponse.json({ error: "Forbidden: You lack delete permission." }, { status: 403 });
   }
 
-  const success = db.deleteContentItem(id);
+  const success = await db.deleteContentItemAsync(id);
   if (!success) {
     return NextResponse.json({ error: "Item not found or already deleted" }, { status: 404 });
   }

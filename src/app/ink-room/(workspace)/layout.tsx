@@ -2,6 +2,7 @@ import React from "react";
 import { redirect } from "next/navigation";
 import { getInkRoomSession } from "@/lib/auth";
 import { InkRoomNav } from "@/components/InkRoomNav";
+import { db } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -10,6 +11,7 @@ export default async function InkRoomLayout({
 }: {
   children: React.ReactNode;
 }) {
+  await db.ensureHydrated();
   const session = await getInkRoomSession();
 
   // If not gate-unlocked or not logged in, redirect to gate

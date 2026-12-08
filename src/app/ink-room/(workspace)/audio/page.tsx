@@ -8,7 +8,8 @@ import { DeleteActionButton } from "@/components/DeleteActionButton";
 
 export const dynamic = "force-dynamic";
 
-export default function InkRoomAudioIndexPage() {
+export default async function InkRoomAudioIndexPage() {
+  await db.ensureHydrated();
   const audioStories = db.getContentItems({ type: "audio_story" });
 
   return (

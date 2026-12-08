@@ -23,18 +23,14 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
   const scrollReportedRef = useRef<boolean>(false);
 
   useEffect(() => {
-    // Respect Do Not Track / Global Privacy Control
     if (typeof window === "undefined") return;
-    const dnt = navigator.doNotTrack === "1" || (window as any).doNotTrack === "1";
-    const gpc = (navigator as any).globalPrivacyControl === true;
-    if (dnt || gpc) return;
-
     const contentType = resolveContentType(pathname);
     startTimeRef.current = Date.now();
     activeSecondsRef.current = 0;
     scrollReportedRef.current = false;
 
-    // 1. Initial aggregate page view
+    // 1. Initial aggregate page view (First-party, zero-PII privacy-preserving counter)
+    // Always sent so the author knows the page was opened, regardless of browser privacy modes.
     fetch("/api/analytics", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -43,7 +39,16 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
         contentType,
         eventType: "pageview",
       }),
+      keepalive: true,
     }).catch(() => {});
+
+    // Respect Do Not Track / Global Privacy Control for granular interaction telemetry
+    const dnt = navigator.doNotTrack === "1" || (window as any).doNotTrack === "1";
+    const gpc = (navigator as any).globalPrivacyControl === true;
+    if (dnt || gpc) {
+      // Do not attach scroll depth, quote copy, or dwell timers if user explicitly requests DNT
+      return;
+    }
 
     // 2. Engaged read milestone (30 seconds of active dwell)
     const engagedTimer = setTimeout(() => {
@@ -55,6 +60,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
           contentType,
           eventType: "engaged_read",
         }),
+        keepalive: true,
       }).catch(() => {});
     }, 30000);
 
@@ -73,6 +79,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             contentType,
             eventType: "scroll_complete",
           }),
+          keepalive: true,
         }).catch(() => {});
       }
     };
@@ -91,6 +98,7 @@ export function PublicShell({ children }: { children: React.ReactNode }) {
             contentType,
             eventType: "quote_copy",
           }),
+          keepalive: true,
         }).catch(() => {});
       }
     };

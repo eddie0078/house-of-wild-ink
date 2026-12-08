@@ -13,6 +13,7 @@ import {
   Clock,
   ArrowRight,
   Sparkles,
+  AlertCircle,
 } from "lucide-react";
 import { BougainvilleaBractCluster } from "./Bougainvillea";
 
@@ -56,18 +57,27 @@ export function SearchModal({
   const [results, setResults] = useState<SearchResult[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const wasOpenRef = useRef(false);
 
   // Focus restoration & input focusing
   useEffect(() => {
     if (isOpen) {
+      wasOpenRef.current = true;
       previousFocusRef.current = document.activeElement as HTMLElement;
-      setTimeout(() => inputRef.current?.focus(), 50);
+      const timer = setTimeout(() => inputRef.current?.focus(), 50);
       setSelectedIndex(0);
-    } else {
+      return () => clearTimeout(timer);
+    } else if (wasOpenRef.current) {
+      wasOpenRef.current = false;
       setQuery("");
+      setSelectedType("all");
+      setResults([]);
+      setSearchError(null);
+      setIsLoading(false);
       if (previousFocusRef.current && typeof previousFocusRef.current.focus === "function") {
         previousFocusRef.current.focus();
       }
@@ -89,11 +99,13 @@ export function SearchModal({
         e.preventDefault();
         setSelectedIndex((prev) => (results.length > 0 ? (prev - 1 + results.length) % results.length : 0));
       } else if (e.key === "Enter" && results[selectedIndex]) {
+        const activeTag = document.activeElement?.tagName;
+        // Do not hijack Enter when user has tabbed to a filter button, clear button, or link
+        if (activeTag === "BUTTON" || activeTag === "A") return;
         e.preventDefault();
         router.push(results[selectedIndex].url);
         onClose();
       } else if (e.key === "Tab" && dialogRef.current) {
-        // Focus trap inside search modal
         const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
           'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
         );
@@ -115,14 +127,32 @@ export function SearchModal({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isOpen, results, selectedIndex, router, onClose]);
 
-  // Fetch search results
+  // Keep keyboard-selected result scrolled into view
+  useEffect(() => {
+    if (!isOpen || results.length === 0) return;
+    const el = document.getElementById(`search-result-${selectedIndex}`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [isOpen, selectedIndex, results.length]);
+
+  // Fetch search results with AbortController to prevent stale response races
   useEffect(() => {
     if (!isOpen) return;
     setIsLoading(true);
+    setSearchError(null);
 
+    const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/search?q=${encodeURIComponent(query)}&type=${selectedType}`)
-        .then((res) => res.json())
+      fetch(`/api/search?q=${encodeURIComponent(query)}&type=${encodeURIComponent(selectedType)}`, {
+        cache: "no-store",
+        signal: controller.signal,
+      })
+        .then(async (res) => {
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || "Search failed");
+          }
+          return data;
+        })
         .then((data) => {
           const items = data.results || [];
           setResults(items);
@@ -140,10 +170,17 @@ export function SearchModal({
             }).catch(() => {});
           }
         })
-        .catch(() => setIsLoading(false));
-    }, 250);
+        .catch((err: any) => {
+          if (err?.name === "AbortError") return;
+          setSearchError("Unable to search archives right now.");
+          setIsLoading(false);
+        });
+    }, 220);
 
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [query, selectedType, isOpen]);
 
   if (!isOpen) return null;
@@ -242,19 +279,27 @@ export function SearchModal({
             </div>
           )}
 
-          {!isLoading && results.length === 0 && (
+          {!isLoading && searchError && (
+            <div className="py-10 text-center space-y-2 text-xs text-[#C85A46]" role="alert">
+              <AlertCircle className="w-6 h-6 mx-auto" />
+              <p>{searchError}</p>
+            </div>
+          )}
+
+          {!isLoading && !searchError && results.length === 0 && (
             <div className="py-12 text-center space-y-2" role="status" aria-live="polite">
               <Sparkles className="w-8 h-8 text-[#C5A059] mx-auto opacity-70" />
               <p className="font-display font-semibold text-[#182C25] text-sm">
-                No literary works matched "{query}"
+                No literary works matched &ldquo;{query}&rdquo;
               </p>
               <p className="text-xs text-[#64746E]">
-                Try searching for words like "stones", "quiet", "garden", "faith", or "linda".
+                Try searching for words like &ldquo;stones&rdquo;, &ldquo;quiet&rdquo;, &ldquo;garden&rdquo;, &ldquo;faith&rdquo;, or &ldquo;linda&rdquo;.
               </p>
             </div>
           )}
 
           {!isLoading &&
+            !searchError &&
             results.map((item, index) => {
               const isSelected = index === selectedIndex;
               const typeCfg = TYPE_CONFIG[item.content_type] || TYPE_CONFIG.story;

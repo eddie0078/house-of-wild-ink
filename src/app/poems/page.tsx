@@ -16,7 +16,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function PoemsIndexPage() {
+export default async function PoemsIndexPage() {
+  await db.ensureHydrated();
   const poems = db.getContentItems({ type: "poem", status: "published" });
   const collections = db.getCollections(true);
 

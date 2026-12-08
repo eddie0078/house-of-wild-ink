@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { DeleteConfirmModal } from "./DeleteConfirmModal";
@@ -42,7 +42,7 @@ export function DeleteActionButton({
     try {
       const url = `${endpoint}?id=${encodeURIComponent(id)}`;
       const res = await fetch(url, { method: "DELETE" });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
       if (!res.ok) {
         throw new Error(data.error || "Failed to delete item");
@@ -52,17 +52,26 @@ export function DeleteActionButton({
 
       if (redirectAfterDelete) {
         router.push(redirectAfterDelete);
+        router.refresh();
       } else if (onDeleted) {
         onDeleted();
+        router.refresh();
       } else {
         router.refresh();
       }
     } catch (err: any) {
-      setError(err.message || "An unexpected error occurred while deleting.");
+      setError(err?.message || "An unexpected error occurred while deleting.");
     } finally {
       setIsDeleting(false);
     }
   };
+
+  const handleCancel = useCallback(() => {
+    if (!isDeleting) {
+      setIsOpen(false);
+      setError(null);
+    }
+  }, [isDeleting]);
 
   return (
     <>
@@ -116,12 +125,7 @@ export function DeleteActionButton({
         isDeleting={isDeleting}
         error={error}
         onConfirm={handleDelete}
-        onCancel={() => {
-          if (!isDeleting) {
-            setIsOpen(false);
-            setError(null);
-          }
-        }}
+        onCancel={handleCancel}
       />
     </>
   );

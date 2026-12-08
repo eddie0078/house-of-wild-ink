@@ -18,7 +18,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function AboutPage() {
+export default async function AboutPage() {
+  await db.ensureHydrated();
   const settings = db.getSettings();
   const lindaProfile = db.getPersonBySlug("linda-emefa-daniels") || db.getPeople()[0];
   const works = lindaProfile?.selected_work_ids

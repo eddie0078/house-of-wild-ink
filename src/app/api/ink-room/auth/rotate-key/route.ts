@@ -3,8 +3,11 @@ import { db } from "@/lib/db";
 import { getInkRoomSession } from "@/lib/auth";
 import { verifyAccessKey, hashAccessKey } from "@/lib/security";
 
+export const dynamic = "force-dynamic";
+
 export async function POST(req: NextRequest) {
   try {
+    await db.ensureHydrated();
     const auth = await getInkRoomSession();
     if (!auth.isAuthenticated || auth.user?.role !== "Owner") {
       return NextResponse.json({ error: "Unauthorized. Only the Owner can rotate the master access key." }, { status: 403 });
@@ -36,12 +39,12 @@ export async function POST(req: NextRequest) {
     }
 
     const { hash, salt } = hashAccessKey(newKey);
-    db.rotateAccessKey(hash, salt);
+    await db.rotateAccessKeyAsync(hash, salt);
 
     // Keep the current Owner's session token active so she is not locked out
     const sessionToken = req.cookies.get("ink_session_token")?.value;
     if (sessionToken && auth.user) {
-      db.createSession(auth.user.email, auth.user.role);
+      await db.createSessionAsync(auth.user.email, auth.user.role);
     }
 
     return NextResponse.json({

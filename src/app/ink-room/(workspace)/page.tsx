@@ -17,7 +17,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export default function InkRoomDashboardPage() {
+export default async function InkRoomDashboardPage() {
+  await db.ensureHydrated();
   const content = db.getContentItems();
   const published = content.filter((i) => i.status === "published");
   const drafts = content.filter((i) => i.status === "draft");

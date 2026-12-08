@@ -8,8 +8,6 @@ import {
   Copy,
   Check,
   Printer,
-  Sparkles,
-  BookOpen,
 } from "lucide-react";
 import { BougainvilleaBractCluster } from "./Bougainvillea";
 
@@ -19,6 +17,8 @@ interface LetterpressProps {
   urlPath: string;
   rawContent: string;
   contentType?: string;
+  initialFontSize?: "sm" | "base" | "lg" | "xl";
+  initialTone?: "parchment" | "sepia" | "night";
   onFontSizeChange?: (size: "sm" | "base" | "lg" | "xl") => void;
   onToneChange?: (tone: "parchment" | "sepia" | "night") => void;
   className?: string;
@@ -30,12 +30,14 @@ export function LetterpressReaderToolbar({
   urlPath,
   rawContent,
   contentType = "poem",
+  initialFontSize = "base",
+  initialTone = "parchment",
   onFontSizeChange,
   onToneChange,
   className = "",
 }: LetterpressProps) {
-  const [fontSize, setFontSize] = useState<"sm" | "base" | "lg" | "xl">("base");
-  const [tone, setTone] = useState<"parchment" | "sepia" | "night">("parchment");
+  const [fontSize, setFontSize] = useState<"sm" | "base" | "lg" | "xl">(initialFontSize);
+  const [tone, setTone] = useState<"parchment" | "sepia" | "night">(initialTone);
   const [copied, setCopied] = useState(false);
 
   const copyLabel = contentType === "poem" ? "Copy Verse" : "Copy Excerpt";
@@ -54,12 +56,43 @@ export function LetterpressReaderToolbar({
 
   const handleCopy = async () => {
     const textToCopy = `"${title}"\nBy ${authorCredit}\n\n${rawContent}\n\n— House of Wild Ink (https://houseofwildink.com${urlPath})`;
+    let success = false;
     try {
-      await navigator.clipboard.writeText(textToCopy);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(textToCopy);
+        success = true;
+      }
+    } catch {
+      // Fallback below
+    }
+
+    if (!success && typeof document !== "undefined") {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = textToCopy;
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        success = document.execCommand("copy");
+        document.body.removeChild(textarea);
+      } catch {
+        success = false;
+      }
+    }
+
+    if (success) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // Fallback
+      fetch("/api/analytics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          path: urlPath,
+          contentType,
+          eventType: "quote_copy",
+        }),
+      }).catch(() => {});
     }
   };
 

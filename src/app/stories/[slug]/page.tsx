@@ -12,6 +12,7 @@ interface StoryPageProps {
 }
 
 export async function generateMetadata({ params }: StoryPageProps): Promise<Metadata> {
+  await db.ensureHydrated();
   const { slug } = await params;
   const story = db.getContentBySlug(slug);
   if (!story) return { title: "Story Not Found" };
@@ -32,6 +33,7 @@ export async function generateMetadata({ params }: StoryPageProps): Promise<Meta
 }
 
 export default async function StoryDetailPage({ params }: StoryPageProps) {
+  await db.ensureHydrated();
   const { slug } = await params;
   const story = db.getContentBySlug(slug);
 

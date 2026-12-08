@@ -1,10 +1,11 @@
 "use client";
 
-import React, { useState, useEffect, Suspense } from "react";
-import { useSearchParams, useRouter } from "next/navigation";
-import { ContentItem, Collection, ContentType } from "@/lib/types";
+import React, { useState, useEffect, useCallback, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
+import { ContentItem, Collection } from "@/lib/types";
 import { ImageUploadField } from "@/components/ImageUploadField";
 import { DeleteActionButton } from "@/components/DeleteActionButton";
+import { useInkRoomEditorSave } from "@/components/useInkRoomEditorSave";
 import {
   FileText,
   Save,
@@ -13,7 +14,6 @@ import {
   AlertCircle,
   Loader2,
   Clock,
-  Sparkles,
   Eye,
   Monitor,
   Smartphone,
@@ -22,7 +22,6 @@ import Link from "next/link";
 
 function EssayEditorContent() {
   const searchParams = useSearchParams();
-  const router = useRouter();
   const editId = searchParams.get("id");
 
   // State
@@ -36,101 +35,141 @@ function EssayEditorContent() {
   const [collectionId, setCollectionId] = useState("");
   const [tagsInput, setTagsInput] = useState("Essay, Reflection, Voice");
   const [authorNote, setAuthorNote] = useState("");
-  const [status, setStatus] = useState<"draft" | "published" | "scheduled">("draft");
   const [isFeatured, setIsFeatured] = useState(false);
   const [seoDescription, setSeoDescription] = useState("");
 
-  const [saveState, setSaveState] = useState<"Saved" | "Saving..." | "Unsaved changes" | "Save failed">("Saved");
   const [showPreview, setShowPreview] = useState(false);
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Load existing essay or reflection
-  useEffect(() => {
-    fetch("/api/collections")
-      .then((res) => res.json())
-      .then((data) => setCollections(data.collections || []))
-      .catch(() => {});
+  const resetForm = useCallback(() => {
+    setTitle("");
+    setSubtitle("");
+    setContentType("essay");
+    setRawContent("");
+    setAuthorCredit("L.E. Daniels | DEFFA");
+    setReadingTime(3);
+    setCoverImageUrl("");
+    setCollectionId("");
+    setTagsInput("Essay, Reflection, Voice");
+    setAuthorNote("");
+    setIsFeatured(false);
+    setSeoDescription("");
+    setLoadError(null);
+  }, []);
 
-    if (editId) {
-      fetch(`/api/content/${editId}`)
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.item) {
-            const e: ContentItem = data.item;
-            setTitle(e.title);
-            setSubtitle(e.subtitle || "");
-            setContentType(
-              ["essay", "article", "reflection"].includes(e.content_type)
-                ? (e.content_type as any)
-                : "essay"
-            );
-            setRawContent(e.raw_content || "");
-            setAuthorCredit(e.author_credit || "L.E. Daniels | DEFFA");
-            setReadingTime(e.reading_time_minutes || 3);
-            setCoverImageUrl(e.cover_image_url || "");
-            setCollectionId(e.collection_id || "");
-            setTagsInput((e.tags || []).join(", "));
-            setAuthorNote(e.author_note || "");
-            setStatus(e.status === "archived" ? "draft" : e.status);
-            setIsFeatured(e.is_homepage_featured);
-            setSeoDescription(e.seo_description || "");
-            setSaveState("Saved");
-          }
-        });
-    }
-  }, [editId]);
-
-  // Auto-calculate reading time based on word count
-  useEffect(() => {
-    const words = rawContent.trim().split(/\s+/).filter(Boolean).length;
-    const calc = Math.max(1, Math.ceil(words / 200));
-    setReadingTime(calc);
-  }, [rawContent]);
-
-  const handleSave = async (publishStatus: "draft" | "published" | "scheduled") => {
-    if (!title) return;
-    setSaveState("Saving...");
-
-    try {
+  const {
+    activeId,
+    status,
+    saveState,
+    saveError,
+    loadedIdRef,
+    markDirty,
+    syncLoadedItem,
+    handleSave,
+  } = useInkRoomEditorSave({
+    editId,
+    editorPath: "/ink-room/essays/editor",
+    canSave: () => Boolean(title.trim()),
+    missingRequiredMessage: "Please enter an essay title before saving.",
+    buildPayload: (publishStatus, currentId, preservedPublishedAt) => {
       const excerpt = rawContent.slice(0, 180);
-      const payload: Partial<ContentItem> = {
-        id: editId || undefined,
-        title,
+      return {
+        id: currentId || undefined,
+        title: title.trim(),
         subtitle,
         content_type: contentType,
         raw_content: rawContent,
         excerpt,
         author_credit: authorCredit,
-        cover_image_url: coverImageUrl || undefined,
-        collection_id: collectionId || undefined,
+        cover_image_url: coverImageUrl || "",
+        collection_id: collectionId || "",
         alignment: "left",
         reading_time_minutes: readingTime,
         tags: tagsInput.split(",").map((t) => t.trim()).filter(Boolean),
-        author_note: authorNote || undefined,
+        author_note: authorNote || "",
         status: publishStatus,
         is_homepage_featured: isFeatured,
         seo_description: seoDescription || excerpt,
-        published_at: publishStatus === "published" ? new Date().toISOString() : undefined,
+        published_at:
+          publishStatus === "published"
+            ? preservedPublishedAt || new Date().toISOString()
+            : preservedPublishedAt,
       };
+    },
+  });
 
-      const res = await fetch("/api/content", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+  // Load collections once
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/collections?all=true", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error("Failed to load collections"))))
+      .then((data) => {
+        if (!cancelled) setCollections(data.collections || []);
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load existing essay or reflection
+  useEffect(() => {
+    if (!editId) {
+      if (loadedIdRef.current !== null) {
+        resetForm();
+        syncLoadedItem(null);
+      }
+      return;
+    }
+
+    if (loadedIdRef.current === editId) {
+      return;
+    }
+
+    let cancelled = false;
+    setLoadError(null);
+
+    fetch(`/api/content/${encodeURIComponent(editId)}`, { cache: "no-store" })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.item) {
+          throw new Error(data.error || "Unable to load essay.");
+        }
+        return data.item as ContentItem;
+      })
+      .then((e) => {
+        if (cancelled) return;
+        setTitle(e.title);
+        setSubtitle(e.subtitle || "");
+        setContentType(
+          ["essay", "article", "reflection"].includes(e.content_type)
+            ? (e.content_type as "essay" | "article" | "reflection")
+            : "essay"
+        );
+        setRawContent(e.raw_content || "");
+        setAuthorCredit(e.author_credit || "L.E. Daniels | DEFFA");
+        setReadingTime(e.reading_time_minutes || 3);
+        setCoverImageUrl(e.cover_image_url || "");
+        setCollectionId(e.collection_id || "");
+        setTagsInput((e.tags || []).join(", "));
+        setAuthorNote(e.author_note || "");
+        setIsFeatured(e.is_homepage_featured);
+        setSeoDescription(e.seo_description || "");
+        syncLoadedItem(e);
+      })
+      .catch((err: any) => {
+        if (!cancelled) {
+          setLoadError(err?.message || "Failed to load essay.");
+        }
       });
 
-      if (!res.ok) throw new Error("Save failed");
-      const data = await res.json();
-      setSaveState("Saved");
-
-      if (!editId && data.item?.id) {
-        router.replace(`/ink-room/essays/editor?id=${data.item.id}`);
-      }
-    } catch {
-      setSaveState("Save failed");
-    }
-  };
+    return () => {
+      cancelled = true;
+    };
+  }, [editId, loadedIdRef, resetForm, syncLoadedItem]);
 
   return (
     <div className="space-y-6">
@@ -141,6 +180,7 @@ function EssayEditorContent() {
             href="/ink-room/essays"
             className="p-2 rounded-xl bg-brand-cream hover:bg-brand-parchment text-brand-forest border border-brand-gold/30 transition-colors"
             title="Back to Essays"
+            aria-label="Back to Essays"
           >
             <ArrowLeft className="w-4 h-4" />
           </Link>
@@ -148,8 +188,19 @@ function EssayEditorContent() {
             <div className="flex items-center gap-2">
               <FileText className="w-4 h-4 text-brand-coral" />
               <h1 className="font-display font-bold text-xl text-brand-forest">
-                {editId ? "Edit Essay / Article" : "Write New Essay / Article"}
+                {activeId ? "Edit Essay / Article" : "Write New Essay / Article"}
               </h1>
+              <span
+                className={`px-2 py-0.5 rounded-full text-[10px] font-sans uppercase font-bold ${
+                  status === "published"
+                    ? "bg-emerald-100 text-emerald-800"
+                    : status === "scheduled"
+                    ? "bg-amber-100 text-amber-800"
+                    : "bg-stone-200 text-stone-700"
+                }`}
+              >
+                {status}
+              </span>
             </div>
             <span className="text-[11px] font-sans text-brand-forest/60">
               {saveState === "Saved" && (
@@ -175,7 +226,7 @@ function EssayEditorContent() {
         </div>
 
         {/* Action Controls */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setShowPreview(!showPreview)}
@@ -202,12 +253,12 @@ function EssayEditorContent() {
             className="px-4 py-2 rounded-xl bg-brand-coral hover:bg-brand-coral/90 text-brand-cream text-xs font-semibold uppercase tracking-wider shadow-sm flex items-center gap-1.5 cursor-pointer"
           >
             <Save className="w-3.5 h-3.5" />
-            <span>Publish Essay</span>
+            <span>{status === "published" ? "Update Published" : "Publish Essay"}</span>
           </button>
 
-          {editId && (
+          {activeId && (
             <DeleteActionButton
-              id={editId}
+              id={activeId}
               title={title || "Untitled Essay"}
               itemType="essay"
               variant="button"
@@ -217,6 +268,13 @@ function EssayEditorContent() {
           )}
         </div>
       </div>
+
+      {(loadError || saveError) && (
+        <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs font-sans flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 text-red-600" />
+          <span>{loadError || saveError}</span>
+        </div>
+      )}
 
       {/* Editor Grid */}
       <div className={`grid grid-cols-1 ${showPreview ? "lg:grid-cols-2" : "lg:grid-cols-3"} gap-8`}>
@@ -231,8 +289,11 @@ function EssayEditorContent() {
               <button
                 key={fmt}
                 type="button"
-                onClick={() => setContentType(fmt)}
-                className={`px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition ${
+                onClick={() => {
+                  setContentType(fmt);
+                  markDirty();
+                }}
+                className={`px-4 py-1.5 rounded-lg text-xs font-semibold capitalize transition cursor-pointer ${
                   contentType === fmt
                     ? "bg-brand-forest text-brand-cream shadow-xs"
                     : "text-brand-forest/80 hover:bg-brand-cream"
@@ -247,12 +308,16 @@ function EssayEditorContent() {
           <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30 space-y-4">
             <div>
               <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
-                Title
+                Title *
               </label>
               <input
                 type="text"
+                required
                 value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                onChange={(e) => {
+                  setTitle(e.target.value);
+                  markDirty();
+                }}
                 placeholder="e.g. On Stories That Refuse to Stay Quiet"
                 className="w-full px-4 py-2.5 rounded-xl bg-brand-cream text-brand-ink font-display text-2xl font-bold border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
               />
@@ -265,7 +330,10 @@ function EssayEditorContent() {
               <input
                 type="text"
                 value={subtitle}
-                onChange={(e) => setSubtitle(e.target.value)}
+                onChange={(e) => {
+                  setSubtitle(e.target.value);
+                  markDirty();
+                }}
                 placeholder="e.g. An introductory essay on voice, faith, and shared humanity"
                 className="w-full px-4 py-2 rounded-xl bg-brand-cream text-brand-ink font-reading italic text-base border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
               />
@@ -285,7 +353,13 @@ function EssayEditorContent() {
             <textarea
               rows={18}
               value={rawContent}
-              onChange={(e) => setRawContent(e.target.value)}
+              onChange={(e) => {
+                const val = e.target.value;
+                setRawContent(val);
+                const words = val.trim().split(/\s+/).filter(Boolean).length;
+                setReadingTime(Math.max(1, Math.ceil(words / 200)));
+                markDirty();
+              }}
               placeholder="Write your essay, critical reflection, or article here..."
               className="w-full p-6 rounded-xl bg-brand-cream text-brand-ink font-reading text-lg border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none leading-relaxed"
             />
@@ -299,7 +373,10 @@ function EssayEditorContent() {
             <input
               type="text"
               value={authorNote}
-              onChange={(e) => setAuthorNote(e.target.value)}
+              onChange={(e) => {
+                setAuthorNote(e.target.value);
+                markDirty();
+              }}
               placeholder="e.g. Originally presented as a keynote reflection in November 2026."
               className="w-full px-4 py-2 rounded-xl bg-brand-cream text-brand-ink text-sm border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
             />
@@ -307,94 +384,111 @@ function EssayEditorContent() {
         </div>
 
         {/* Right Column: Metadata, Cover Artwork & Settings */}
-        <div className="space-y-6">
-          {/* Representative Artwork In-Editor Upload */}
-          <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30">
-            <ImageUploadField
-              value={coverImageUrl}
-              onChange={setCoverImageUrl}
-              label="Representative Artwork"
-              helperText="Upload or choose artwork to accompany this essay"
-            />
-          </div>
-
-          {/* Reading Time & Author Attribution */}
-          <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30 space-y-4">
-            <div>
-              <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
-                Reading Time
-              </label>
-              <div className="flex items-center gap-2">
-                <Clock className="w-4 h-4 text-brand-coral" />
-                <span className="text-sm font-semibold text-brand-forest">{readingTime} min read</span>
-                <span className="text-xs text-brand-forest/60">(calculated automatically)</span>
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
-                Author Attribution
-              </label>
-              <select
-                value={authorCredit}
-                onChange={(e) => setAuthorCredit(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
-              >
-                <option value="L.E. Daniels | DEFFA">L.E. Daniels | DEFFA</option>
-                <option value="Linda Emefa Daniels">Linda Emefa Daniels</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
-                Tags / Themes
-              </label>
-              <input
-                type="text"
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="Faith, Voice, Society, Humanity"
-                className="w-full px-3 py-2 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
+        {!showPreview && (
+          <div className="space-y-6">
+            {/* Representative Artwork In-Editor Upload */}
+            <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30">
+              <ImageUploadField
+                value={coverImageUrl}
+                onChange={(url) => {
+                  setCoverImageUrl(url);
+                  markDirty();
+                }}
+                label="Representative Artwork"
+                helperText="Upload or choose artwork to accompany this essay"
               />
             </div>
-          </div>
 
-          {/* Collection & Homepage Feature */}
-          <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30 space-y-4">
-            <div>
-              <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
-                Collection
-              </label>
-              <select
-                value={collectionId}
-                onChange={(e) => setCollectionId(e.target.value)}
-                className="w-full px-3 py-2.5 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40"
-              >
-                <option value="">(Uncollected)</option>
-                {collections.map((c) => (
-                  <option key={c.id} value={c.id}>{c.title}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="flex items-center justify-between pt-2 border-t border-brand-gold/20">
+            {/* Reading Time & Author Attribution */}
+            <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30 space-y-4">
               <div>
-                <span className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest">
-                  Feature on Homepage
-                </span>
-                <span className="text-[10px] text-brand-forest/60">
-                  Highlight as a featured essay
-                </span>
+                <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
+                  Reading Time
+                </label>
+                <div className="flex items-center gap-2">
+                  <Clock className="w-4 h-4 text-brand-coral" />
+                  <span className="text-sm font-semibold text-brand-forest">{readingTime} min read</span>
+                  <span className="text-xs text-brand-forest/60">(calculated automatically)</span>
+                </div>
               </div>
-              <input
-                type="checkbox"
-                checked={isFeatured}
-                onChange={(e) => setIsFeatured(e.target.checked)}
-                className="w-5 h-5 accent-brand-coral rounded cursor-pointer"
-              />
+
+              <div>
+                <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
+                  Author Attribution
+                </label>
+                <select
+                  value={authorCredit}
+                  onChange={(e) => {
+                    setAuthorCredit(e.target.value);
+                    markDirty();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
+                >
+                  <option value="L.E. Daniels | DEFFA">L.E. Daniels | DEFFA</option>
+                  <option value="Linda Emefa Daniels">Linda Emefa Daniels</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
+                  Tags / Themes
+                </label>
+                <input
+                  type="text"
+                  value={tagsInput}
+                  onChange={(e) => {
+                    setTagsInput(e.target.value);
+                    markDirty();
+                  }}
+                  placeholder="Faith, Voice, Society, Humanity"
+                  className="w-full px-3 py-2 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40 focus:ring-2 focus:ring-brand-coral focus:outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Collection & Homepage Feature */}
+            <div className="bg-brand-parchment p-6 rounded-2xl border border-brand-gold/30 space-y-4">
+              <div>
+                <label className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest mb-1">
+                  Collection
+                </label>
+                <select
+                  value={collectionId}
+                  onChange={(e) => {
+                    setCollectionId(e.target.value);
+                    markDirty();
+                  }}
+                  className="w-full px-3 py-2.5 rounded-xl bg-brand-cream text-brand-ink text-xs border border-brand-gold/40"
+                >
+                  <option value="">(Uncollected)</option>
+                  {collections.map((c) => (
+                    <option key={c.id} value={c.id}>{c.title}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-between pt-2 border-t border-brand-gold/20">
+                <div>
+                  <span className="block text-xs font-sans font-semibold uppercase tracking-wider text-brand-forest">
+                    Feature on Homepage
+                  </span>
+                  <span className="text-[10px] text-brand-forest/60">
+                    Highlight as a featured essay
+                  </span>
+                </div>
+                <input
+                  type="checkbox"
+                  checked={isFeatured}
+                  onChange={(e) => {
+                    setIsFeatured(e.target.checked);
+                    markDirty();
+                  }}
+                  className="w-5 h-5 accent-brand-coral rounded cursor-pointer"
+                />
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* Live Device Preview Pane */}
         {showPreview && (
@@ -454,7 +548,7 @@ function EssayEditorContent() {
                 <div className="mb-4 rounded-lg overflow-hidden border border-brand-gold/30">
                   <img
                     src={coverImageUrl}
-                    alt={title}
+                    alt={title || "Essay artwork"}
                     className="w-full h-32 object-cover"
                   />
                 </div>

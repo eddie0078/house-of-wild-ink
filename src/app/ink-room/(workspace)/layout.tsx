@@ -26,7 +26,7 @@ export default async function InkRoomLayout({
   return (
     <div className="min-h-screen bg-brand-cream text-brand-ink flex flex-col md:flex-row">
       <InkRoomNav user={session.user!} />
-      <main className="flex-1 overflow-y-auto min-h-screen p-6 sm:p-10 max-w-7xl mx-auto w-full">
+      <main className="flex-1 min-w-0 overflow-y-auto min-h-screen p-4 sm:p-10 max-w-7xl mx-auto w-full">
         {children}
       </main>
     </div>

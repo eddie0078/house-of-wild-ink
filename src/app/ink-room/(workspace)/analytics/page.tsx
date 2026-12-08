@@ -514,7 +514,7 @@ export default function InkRoomAnalyticsPage() {
           </div>
 
           {/* Format Tabs */}
-          <div className="flex items-center gap-1.5 overflow-x-auto text-xs font-sans">
+          <div className="flex flex-wrap items-center gap-1.5 text-xs font-sans">
             {[
               { id: "all", label: "All Works" },
               { id: "poem", label: "Poems" },
@@ -526,7 +526,7 @@ export default function InkRoomAnalyticsPage() {
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedFormat(tab.id as any)}
-                className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer whitespace-nowrap ${
+                className={`px-3 py-1.5 rounded-lg font-semibold transition cursor-pointer ${
                   selectedFormat === tab.id
                     ? "bg-brand-forest text-brand-cream"
                     : "bg-brand-cream border border-brand-gold/30 text-brand-forest/80 hover:bg-brand-parchment"
@@ -538,10 +538,87 @@ export default function InkRoomAnalyticsPage() {
           </div>
         </div>
 
-        {/* Table View */}
+        {/* Table View (Desktop) + Card List (Mobile) */}
         {filteredPages.length > 0 ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs font-sans">
+          <>
+            {/* Mobile Card List (no horizontal scrolling) */}
+            <div className="md:hidden divide-y divide-brand-gold/15">
+              {filteredPages.map((page, idx) => {
+                const views = page.views || 0;
+                const engaged = page.engaged || 0;
+                const completions = page.completions || 0;
+                const shares = page.shares || 0;
+                const quoteCopies = page.quoteCopies || 0;
+
+                const formatPill =
+                  page.type === "poem"
+                    ? { label: "Poem", color: "bg-red-50 text-red-800 border-red-200" }
+                    : page.type === "short_drama" || page.type === "story"
+                    ? { label: "Story/Drama", color: "bg-amber-50 text-amber-800 border-amber-200" }
+                    : page.type === "audio_story"
+                    ? { label: "Audio Story", color: "bg-purple-50 text-purple-800 border-purple-200" }
+                    : page.type === "essay" || page.type === "reflection"
+                    ? { label: "Essay", color: "bg-emerald-50 text-emerald-800 border-emerald-200" }
+                    : { label: page.type || "Page", color: "bg-stone-100 text-stone-700 border-stone-200" };
+
+                return (
+                  <div key={idx} className="p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-display font-bold text-sm text-brand-forest break-words">
+                          {page.title || page.path}
+                        </div>
+                        <div className="font-mono text-[11px] text-brand-forest/60 break-all mt-0.5">
+                          {page.path}
+                        </div>
+                      </div>
+                      <Link
+                        href={page.path}
+                        target="_blank"
+                        className="p-1.5 rounded-lg border border-brand-gold/30 hover:bg-brand-cream text-brand-forest transition shrink-0"
+                        title="View Public Page"
+                        aria-label={`View ${page.title || page.path}`}
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </Link>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-sans uppercase font-bold border ${formatPill.color}`}
+                      >
+                        {formatPill.label}
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2 text-xs font-sans bg-brand-cream/60 rounded-xl p-3 border border-brand-gold/20">
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-brand-forest/60 block">Views</span>
+                        <span className="font-display font-bold text-sm text-brand-forest">{views.toLocaleString()}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-brand-forest/60 block">Engaged</span>
+                        <span className="font-display font-bold text-sm text-brand-coral">{engaged.toLocaleString()}</span>
+                        <span className="text-[10px] text-brand-forest/60 ml-1">
+                          ({views > 0 ? Math.round((engaged / views) * 100) : 0}%)
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-brand-forest/60 block">Completions</span>
+                        <span className="font-display font-bold text-sm text-emerald-800">{completions.toLocaleString()}</span>
+                      </div>
+                      <div>
+                        <span className="text-[10px] uppercase tracking-wider text-brand-forest/60 block">Shares & Quotes</span>
+                        <span className="font-display font-bold text-sm text-brand-gold">{(shares + quoteCopies).toLocaleString()}</span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="hidden md:block overflow-x-auto">
+              <table className="w-full text-left text-xs font-sans">
               <thead className="bg-brand-cream/80 border-b border-brand-gold/20 text-brand-forest/70 uppercase tracking-wider text-[10px]">
                 <tr>
                   <th className="py-3 px-6 font-bold">Literary Piece & Path</th>
@@ -633,7 +710,8 @@ export default function InkRoomAnalyticsPage() {
                 })}
               </tbody>
             </table>
-          </div>
+            </div>
+          </>
         ) : (
           <div className="py-16 text-center space-y-2">
             <BookOpen className="w-8 h-8 text-brand-gold mx-auto opacity-60" />

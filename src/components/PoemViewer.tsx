@@ -106,11 +106,11 @@ export function PoemViewer({
         </header>
 
         {/* STRICT ZERO-LOSS POETRY WHITESPACE CANVAS */}
-        <div className="poetry-canvas bg-brand-cream/60 rounded-2xl p-6 sm:p-12 border border-brand-gold/25 shadow-xs overflow-x-auto transition-colors">
+        <div className="poetry-canvas bg-brand-cream/60 rounded-2xl p-5 sm:p-12 border border-brand-gold/25 shadow-xs transition-colors">
           <div
             className={`poetry-content font-reading ${fontSizes[fontSize]} ${
               alignments[poem.alignment || "left"]
-            } text-brand-ink selection:bg-brand-gold/30 min-w-max sm:min-w-0`}
+            } text-brand-ink selection:bg-brand-gold/30`}
             data-testid="poem-exact-text"
           >
             {poem.raw_content}
